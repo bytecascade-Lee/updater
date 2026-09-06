@@ -9,11 +9,12 @@ import (
 	"updater/pkg/winutil"
 )
 
-// WaitForExit 轮询 pid 进程直到退出；超时后按 forceKill 决定强制终止或失败。
-// pid 为 -1 或 0 时直接返回 nil（跳过等待阶段）。
-func WaitForExit(pid, timeoutMs, intervalMs int, forceKill bool, prog *ui.Progress) error {
-	if pid <= 0 {
-		logger.Infof("wait stage skipped: pid=%d", pid)
+// WaitForExit 轮询一组进程直到全部退出；超时后按 forceKill 决定强制终止或失败。
+// pids 为空（或没有存活进程）时直接返回 nil（跳过等待阶段）。
+func WaitForExit(pids []int, timeoutMs, intervalMs int, forceKill bool, prog *ui.Progress) error {
+	alive := alivePIDs(pids)
+	if len(alive) == 0 {
+		logger.Infof("wait stage skipped: no live process to wait (pids=%v)", pids)
 		return nil
 	}
 	if timeoutMs < 0 {
@@ -22,40 +23,60 @@ func WaitForExit(pid, timeoutMs, intervalMs int, forceKill bool, prog *ui.Progre
 	if intervalMs <= 0 {
 		intervalMs = 250
 	}
-	logger.Infof("waiting for pid %d to exit (timeout=%dms, interval=%dms, forceKill=%v)", pid, timeoutMs, intervalMs, forceKill)
+	logger.Infof("waiting for %d process(es) to exit: %v (timeout=%dms, interval=%dms, forceKill=%v)", len(alive), alive, timeoutMs, intervalMs, forceKill)
 
 	deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
-	for winutil.ProcessExists(pid) {
+	for len(alive) > 0 {
 		if time.Now().After(deadline) {
-			logger.Warnf("wait timeout after %dms: pid %d still alive", timeoutMs, pid)
+			logger.Warnf("wait timeout after %dms: process(es) %v still alive", timeoutMs, alive)
 			if !forceKill {
-				return fmt.Errorf("wait timeout: pid %d still alive after %dms", pid, timeoutMs)
+				return fmt.Errorf("wait timeout: process(es) %v still alive after %dms", alive, timeoutMs)
 			}
-			logger.Infof("force killing pid %d", pid)
-			prog.Update("[wait] force killing pid %d", pid)
-			if err := winutil.KillProcess(pid); err != nil {
-				return fmt.Errorf("wait timeout and force kill failed: %w", err)
+			logger.Infof("force killing process(es): %v", alive)
+			prog.Update("[wait] force killing %d process(es)", len(alive))
+			for _, p := range alive {
+				if err := winutil.KillProcess(p); err != nil {
+					return fmt.Errorf("wait timeout and force kill failed: %w", err)
+				}
 			}
-			logger.Infof("pid %d kill signal sent, waiting for it to fully exit", pid)
-			prog.Update("[wait] pid %d terminated, waiting to fully exit", pid)
-			// 等待进程彻底退出，确保文件锁释放
+			logger.Infof("kill signal sent, waiting for all target process(es) to fully exit")
+			prog.Update("[wait] kill signal sent, waiting to fully exit")
+			// 等待所有进程彻底退出，确保文件锁释放
 			killDeadline := time.Now().Add(5 * time.Second)
-			for winutil.ProcessExists(pid) {
-				prog.Update("[wait] pid %d still reported alive after kill (%dms remaining)", pid, time.Until(killDeadline).Milliseconds())
+			for still := alivePIDs(pids); len(still) > 0; still = alivePIDs(pids) {
+				prog.Update("[wait] %d process(es) still reported alive after kill (%dms remaining)", len(still), time.Until(killDeadline).Milliseconds())
 				if time.Now().After(killDeadline) {
-					return fmt.Errorf("process %d terminated but still reported alive", pid)
+					return fmt.Errorf("process(es) %v terminated but still reported alive", still)
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
-			logger.Infof("pid %d fully exited", pid)
-			prog.Update("[wait] pid %d fully exited", pid)
+			logger.Infof("all target process(es) fully exited")
+			prog.Update("[wait] all target processes fully exited")
 			return nil
 		}
-		prog.Update("[wait] pid %d still alive, %dms remaining", pid, time.Until(deadline).Milliseconds())
-		logger.Infof("pid %d still alive, keep waiting (remaining %dms)", pid, time.Until(deadline).Milliseconds())
+		remaining := time.Until(deadline).Milliseconds()
+		prog.Update("[wait] %d process(es) still alive (%v), %dms remaining", len(alive), alive, remaining)
+		logger.Infof("process(es) %v still alive, keep waiting (remaining %dms)", alive, remaining)
 		time.Sleep(time.Duration(intervalMs) * time.Millisecond)
+		alive = alivePIDs(pids)
 	}
-	logger.Infof("pid %d already exited, wait stage done", pid)
-	prog.Update("[wait] pid %d already exited", pid)
+	logger.Infof("all target process(es) already exited, wait stage done")
+	prog.Update("[wait] all target processes exited")
 	return nil
+}
+
+// alivePIDs 返回 pids 中当前仍然存活的进程列表，跳过非正数与重复项，保持输入顺序。
+func alivePIDs(pids []int) []int {
+	seen := make(map[int]bool, len(pids))
+	alive := make([]int, 0, len(pids))
+	for _, p := range pids {
+		if p <= 0 || seen[p] {
+			continue
+		}
+		seen[p] = true
+		if winutil.ProcessExists(p) {
+			alive = append(alive, p)
+		}
+	}
+	return alive
 }
