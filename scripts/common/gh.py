@@ -166,9 +166,39 @@ def list_workflows(repo: str) -> List[Dict]:
     Args:
         repo: "owner/repo"
     Returns:
-        workflow 列表，每项含 id / name / path / state 等字段
+        workflow 列表，每项含 id / name / path / state 等字段。
+        注意：GitHub 内部自动 workflow（如 Dependency Graph）也会出现在这里，
+        需要配合 list_dir_names(".github/workflows") 的真实文件白名单来区分。
     """
     return _api_pages(repo, "actions/workflows", {}, "workflows")
+
+
+def list_dir_names(repo: str, path: str) -> List[str]:
+    """
+    列出仓库某目录下的文件名（contents API）。
+
+    Args:
+        repo: "owner/repo"
+        path: 目录路径，如 ".github/workflows"
+    Returns:
+        文件名列表；目录不存在时返回空列表。
+    """
+    try:
+        out = gh(["api", f"{_api_url(repo, f'contents/{path}')}"])
+    except GhError as e:
+        if http_status(e) == 404:
+            return []
+        raise
+    try:
+        items = json.loads(out)
+    except json.JSONDecodeError as e:
+        raise GhError(f"gh api contents/{path} 返回非 JSON 响应: {e}")
+    if not isinstance(items, list):
+        return []
+    return [
+        item.get("name") for item in items
+        if isinstance(item, dict) and item.get("type") == "file" and item.get("name")
+    ]
 
 
 def list_runs(repo: str, limit: Optional[int] = None) -> List[Dict]:
