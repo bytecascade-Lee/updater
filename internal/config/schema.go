@@ -16,6 +16,10 @@ type Config struct {
 	Update   Update      `json:"update"`
 	Launch   Launch      `json:"launch"`
 	Rollback Rollback    `json:"rollback"`
+
+	// Warnings Load 归一化期间产生的非致命告警（如 v2 中非法的 pids 元素被忽略），
+	// 由调用方在日志初始化完成后输出。不参与 JSON 序列化。
+	Warnings []string `json:"-"`
 }
 
 // FlexibleInt 兼容 JSON 整数与整数数字字符串（如 "version": "1"）。
@@ -52,8 +56,9 @@ type Wait struct {
 	// 为 nil、0 或 -1 时跳过等待阶段；version 2 配置中出现此字段将校验报错。
 	PID *int `json:"pid"`
 	// PIDs 等待退出的旧进程 PID 列表，config version 2 的正式字段：
-	// 等待其中所有进程都退出后才继续；省略或空数组表示跳过等待阶段，
-	// 一旦给出元素则要求全部为正整数。version 1 配置中出现非空列表将校验报错。
+	// 等待其中所有进程都退出后才继续；省略或空数组表示跳过等待阶段。
+	// 非正整数元素不会被整体拒绝，而是记入 Warnings 后内部忽略。
+	// version 1 配置中出现非空列表将校验报错。
 	PIDs      []int `json:"pids"`
 	Timeout   *int  `json:"timeout"`   // 默认 5000 ms
 	ForceKill bool  `json:"forceKill"` // 超时后是否强制终止
