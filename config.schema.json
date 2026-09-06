@@ -41,7 +41,7 @@
         "pids": {
           "type": "array",
           "items": { "type": "integer", "minimum": 1 },
-          "description": "version 2 的正式字段：等待退出的旧进程 PID 列表，等其中所有进程都退出后才继续。省略或空数组表示跳过等待阶段；给出元素则每项必须为正整数（非正数会校验报错）。"
+          "description": "version 2 的正式字段：等待退出的旧进程 PID 列表，等其中所有进程都退出后才继续。省略或空数组表示跳过等待阶段；给出元素则应全部为正整数——非正整数元素运行时不会被拒绝，而是记录告警后在内部忽略（全部非法等价于空数组），避免产家配置瑕疵导致无法更新。"
         },
         "timeout": {
           "type": ["integer", "null"],
@@ -101,7 +101,7 @@
             "exclude": {
               "type": "array",
               "items": { "type": "string" },
-              "description": "备份排除项。"
+              "description": "备份排除项。updater 自身与 runtime.logFile 会被隐式自动加入此列表，无需填写。"
             }
           }
         }
