@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## 0.2.0
+
+### Breaking Changes
+
+- 自动更新清单 `latest-*.json` 的 `schemaVersion` 由 1 升至 2，含义统一为“该版本更新器最高支持的配置版本”（与配置 `version` 对齐）；解析清单的自定义客户端需按新语义适配
+- 配置新增 version 2：`wait.pid` 降级为 version 1 专属，version 2 使用 `wait.pids`（`[]int`）等待多个进程；version 1 配置仍完整兼容，新产家建议迁移至 version 2
+
+### Added
+
+- 新增 `updater --check <config.json>` 只读校验命令与 `runner.Preflight` 环境预检，输出配置结构与运行环境（source/target、启动路径、日志路径）结论，不产生任何磁盘副作用（`cmd/updater/main.go`、`internal/runner/preflight.go`）
+- 新增 `config.schema.json` JSON Schema 编写辅助（draft-07 严格模式），编辑器内可获得字段提示与即时校验
+- 新增非致命配置告警通道 `Config.Warnings`（`json:"-"`），由 main 在日志初始化完成后统一输出（`internal/config`、`cmd/updater/main.go`）
+
+### Changed
+
+- 配置加载新增 `normalize()`：version 1/2 统一收敛为内部 `PIDs` 表示，并对 `wait.pid`/`wait.pids` 互斥与越界版本做强校验；version 1 继续兼容（`internal/config/loader.go`）
+- `WaitForExit` 改为按存活集合轮询，等待全部进程退出；超时 `forceKill` 仅强制结束仍存活的进程，并等待全部彻底退出（`internal/runner/wait.go`、`orchestrator.go`）
+- 示例与 Schema 同步 version 2 结构：`example.json`、`config.schema.json` 支持 1/2，`latest-example.json` 与 `scripts/publish.py` 的 `schemaVersion` 升至 2
+- README 配置与清单示例改为引用仓库文件，并补充 GoLand/Zed/VS Code 的 Schema 关联说明
+
+### Fixed
+
+- 修复更新器日志文件位于安装目录内时，备份、清理与文件替换受运行中句柄影响而失败的问题：日志文件与 updater.exe 同等隐式跳过（`internal/runner/update.go`）
+- 修复产家配置含非正整数 `pids` 元素时更新直接失败、应用无法重新拉起的问题：改为记录告警并在内部忽略非法元素
+
+---
+
 ## 0.1.2
 
 ### Changed
