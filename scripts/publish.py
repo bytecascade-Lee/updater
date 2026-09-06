@@ -5,7 +5,7 @@
 1. 从 CI 环境提取并校验版本号（复用 release_ci.ci_version）
 2. 从 RELEASE_NOTES.md 提取对应章节作为发布说明（草稿时为占位内容）
 3. 收集两个架构的 exe 产物，一次生成 latest-github.json 与 latest-cnb.json
-   （格式见 latest-example.json：version / schemaVersion / publishTimestamp / windows，
+   （格式见 latest-example.json：version / schemaVersion / publishDate / windows，
    仅附件 URL 指向各自平台的附件直链）
 4. 发布 GitHub Release（gh cli）：2 exe + latest-github.json
 5. 发布 CNB Release（cnb cli）：2 exe + latest-cnb.json
@@ -235,7 +235,9 @@ def build_latest_json(release_version: str, assets: dict, make_url) -> dict:
         }
     return {
         "version": release_version,
-        "schemaVersion": 1,
+        # schemaVersion 与 updater 配置 version 同义：表示该版本更新器最高支持的
+        # 配置版本（对应 internal/config/loader.go 的 Validate），须与之保持同步
+        "schemaVersion": 2,
         "publishDate": datetime.datetime.now().astimezone().isoformat(),
         "windows": windows,
     }
