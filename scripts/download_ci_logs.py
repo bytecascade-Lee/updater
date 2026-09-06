@@ -20,6 +20,8 @@
     - 容错：单条失败（日志过期 404/410、进行中无日志等）记 WARNING 继续，
       结尾汇总各 workflow 的成功 / 跳过 / 失败数
     - 预检 gh 登录，未登录给出明确指引
+    - 默认只处理 .github/workflows 下真实 workflow 的 run；GitHub 内部自动
+      workflow（如 Dependency Graph 依赖更新）默认跳过，--include-gh-runs 可放开
 
 前置条件：
     - 已安装并登录 GitHub CLI（gh auth login，或导出 GH_TOKEN）
@@ -96,7 +98,7 @@ def sanitize_dir_name(name: str) -> str:
 
 def should_include_run(run: Dict, args: argparse.Namespace) -> bool:
     """按 --workflow / 状态 / --since 过滤单个 run"""
-    if args.workflow and run.get("name") not in args.workflow:
+    if args.workflow and run.get("wf_display") not in args.workflow:
         return False
     if not args.include_running and run.get("status") != "completed":
         return False
@@ -108,10 +110,10 @@ def should_include_run(run: Dict, args: argparse.Namespace) -> bool:
 
 
 def group_runs(runs: List[Dict]) -> "OrderedDict[str, List[Dict]]":
-    """按 workflow 显示名分组，组内按 run 序号升序（保持最新记录在末尾）"""
+    """按 workflow 显示名（wf_display）分组，组内按 run 序号升序"""
     groups: "OrderedDict[str, List[Dict]]" = OrderedDict()
     for run in runs:
-        name = run.get("name") or "unknown"
+        name = run.get("wf_display") or "unknown"
         groups.setdefault(name, []).append(run)
     for items in groups.values():
         items.sort(key=lambda r: r.get("run_number") or 0)
@@ -143,6 +145,10 @@ def main() -> None:
         "--include-running", action="store_true",
         help="包含未完成的 run（默认只下 status=completed）",
     )
+    parser.add_argument(
+        "--include-gh-runs", action="store_true",
+        help="也处理 GitHub 内部自动 workflow 的 run（如 Dependency Graph），默认跳过",
+    )
     parser.add_argument("--limit", type=int, help="只取最近 N 条 run（仓库维度）")
     parser.add_argument(
         "--interval", type=float, default=0.2, metavar="SEC",
@@ -165,9 +171,48 @@ def main() -> None:
         fail(str(e))
     log("INFO", "gh 鉴权预检通过")
 
-    # 枚举全部 run（最新在前），再做过滤与分组
+    # 枚举全部 run（最新在前）
     log("INFO", "正在枚举 workflow runs ...")
     runs = gh.list_runs(repo, limit=args.limit)
+
+    # workflow 显示名与归属以 workflows API 为准，但该 API 同样包含 GitHub 内部
+    # 自动 workflow（如 Dependency Graph，run 的 name 是 "Graph Update: ..." 这类
+    # 更新标题而非 workflow 名）。因此用 .github/workflows 目录的真实文件做白名单，
+    # 只有真实文件的 run 才处理；内部自动 workflow 默认跳过（--include-gh-runs 放开）。
+    workflows = gh.list_workflows(repo)
+    wf_name_by_id = {w["id"]: w["name"] for w in workflows}
+    if not wf_name_by_id:
+        log("WARNING", "workflows API 未返回任何 workflow，退化为按 run 自身字段分组")
+
+    try:
+        wf_files = set(gh.list_dir_names(repo, ".github/workflows"))
+    except gh.GhError as e:
+        log("WARNING", f"读取 .github/workflows 目录失败，本次不过滤内部 workflow: {e}")
+        wf_files = None
+    if wf_files:
+        real_wf_ids = {w["id"] for w in workflows if w.get("path") in {f".github/workflows/{f}" for f in wf_files}}
+    else:
+        real_wf_ids = set(wf_name_by_id)
+        if wf_files is not None:
+            log("WARNING", ".github/workflows 目录为空或无交集，本次不过滤内部 workflow")
+    if wf_files and not real_wf_ids:
+        log("WARNING", "workflows API 路径与 .github/workflows 文件无交集，退化为不过滤")
+        real_wf_ids = set(wf_name_by_id)
+
+    kept: List[Dict] = []
+    skipped_internal = 0
+    for run in runs:
+        wf_id = run.get("workflow_id")
+        run["wf_display"] = wf_name_by_id.get(wf_id) or run.get("name") or "unknown"
+        if not args.include_gh_runs and wf_id not in real_wf_ids:
+            skipped_internal += 1
+            continue
+        kept.append(run)
+    runs = kept
+    if skipped_internal:
+        log("INFO", f"跳过 {skipped_internal} 条 GitHub 内部自动 workflow 的 run"
+                    f"（如 Dependency Graph，可用 --include-gh-runs 放开）")
+
     if args.workflow:
         log("INFO", f"已过滤 workflow: {', '.join(args.workflow)}")
     if args.since:
@@ -191,14 +236,21 @@ def main() -> None:
 
     totals = {"downloaded": 0, "skipped": 0, "failed": 0, "expired": 0}
     for wf_name, wf_runs in groups.items():
-        wf_dir = out_root / sanitize_dir_name(wf_name)
+        # 目录与文件名前缀统一用 sanitize 后的安全名，避免 `:` `/` 等
+        # Windows 非法字符导致 mkdir / 写文件失败
+        safe = sanitize_dir_name(wf_name)
+        wf_dir = out_root / safe
         stats = {"downloaded": 0, "skipped": 0, "failed": 0, "expired": 0}
         log("INFO", f"--- workflow: {wf_name}（{len(wf_runs)} 条）---")
 
         for run in wf_runs:
             run_id = run.get("id")
             number = run.get("run_number")
-            fname = f"{wf_name}#{number}-{run_id}.zip"
+            if run_id is None or number is None:
+                stats["failed"] += 1
+                log("ERROR", f"{wf_name}: run 缺 id/run_number 字段，跳过（{run}）")
+                continue
+            fname = f"{safe}#{number}-{run_id}.zip"
             dest = wf_dir / fname
             verb = "跳过（已存在）" if dest.exists() and not args.force else "下载"
             log("INFO", f"[{verb}] {dest}")
@@ -213,14 +265,15 @@ def main() -> None:
             try:
                 gh.download_run_log(repo, run_id, dest)
                 stats["downloaded"] += 1
-            except gh.GhError as e:
-                code = gh.http_status(e)
-                if code in (404, 410):
-                    stats["expired"] += 1
-                    log("WARNING", f"{fname}: 日志不可用（HTTP {code}，可能超过保留期或尚未生成）")
-                else:
-                    stats["failed"] += 1
-                    log("ERROR", f"{fname}: 下载失败: {e}")
+            except Exception as e:  # gh.GhError / OSError 等：单条失败绝不中断批次
+                if isinstance(e, gh.GhError):
+                    code = gh.http_status(e)
+                    if code in (404, 410):
+                        stats["expired"] += 1
+                        log("WARNING", f"{fname}: 日志不可用（HTTP {code}，可能超过保留期或尚未生成）")
+                        continue
+                stats["failed"] += 1
+                log("ERROR", f"{fname}: 下载失败: {e}")
                 continue
 
             if args.interval > 0 and not args.dry_run:
