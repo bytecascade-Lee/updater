@@ -14,7 +14,7 @@ func Run(cfg *config.Config, prog *ui.Progress) int {
 	defer prog.Finish()
 
 	// 1. wait
-	if err := WaitForExit(cfg.Wait.PID, *cfg.Wait.Timeout, *cfg.Wait.Interval, cfg.Wait.ForceKill, prog); err != nil {
+	if err := WaitForExit(cfg.Wait.PIDs, *cfg.Wait.Timeout, *cfg.Wait.Interval, cfg.Wait.ForceKill, prog); err != nil {
 		logger.Errorf("wait stage failed: %v", err)
 		return 2
 	}
