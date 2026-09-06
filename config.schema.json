@@ -1,16 +1,16 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "updater 配置文件 (config.json)",
-  "description": "更新器 JSON 配置的编写辅助 Schema（draft-07）。字段、必填、默认值与绝对路径约束均对齐 internal/config/loader.go 的 applyDefaults()/Validate() 实现；interpreted 模式对 interpreter 的约束对齐 runner 启动逻辑。提示：本 Schema 采用严格模式（additionalProperties: false），未列出的键会被标红，以捕获拼写错误。编辑器关联方式：VS Code 在 settings.json 配置 json.schemas 的 fileMatch 指向本文件，或在配置 JSON 顶部内联 \"$schema\"（loader 解析时忽略未知键，不影响运行）。",
+  "description": "更新器 JSON 配置的编写辅助 Schema（draft-07）。字段、必填、默认值与绝对路径约束均对齐 internal/config/loader.go 的 applyDefaults()/normalize()/Validate() 实现；interpreted 模式对 interpreter 的约束对齐 runner 启动逻辑。version 1（旧产家，wait.pid）与 version 2（推荐，wait.pids）共用本文件，loader 按 version 对两版字段做互斥强校验（如 v2 出现 wait.pid、v1 出现非空 wait.pids 都会报错）；发布清单 latest-*.json 的 schemaVersion 与配置 version 同义，表示当前更新器最高支持的配置版本。提示：本 Schema 采用严格模式（additionalProperties: false），未列出的键会被标红，以捕获拼写错误。编辑器关联方式：VS Code 在 settings.json 配置 json.schemas 的 fileMatch 指向本文件，或在配置 JSON 顶部内联 \"$schema\"（loader 解析时忽略未知键，不影响运行）。",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "update", "launch"],
   "properties": {
     "version": {
-      "description": "配置文件版本。当前仅支持 1，可写整数 1 或整数字符串（如 \"1\"）；大于 1 需要升级更新器，其他值非法。必填。",
+      "description": "配置文件版本。1（兼容旧产家，wait.pid）或 2（推荐，wait.pids），可写整数或整数字符串（如 1 / \"1\" / 2 / \"2\"）；大于 2 需升级更新器，其他值非法。必填。",
       "anyOf": [
-        { "type": "integer", "const": 1 },
-        { "type": "string", "pattern": "^\\s*\\+?0*1\\s*$" }
+        { "type": "integer", "enum": [1, 2] },
+        { "type": "string", "pattern": "^\\s*\\+?0*[12]\\s*$" }
       ]
     },
     "runtime": {
@@ -32,12 +32,16 @@
     "wait": {
       "type": "object",
       "additionalProperties": false,
-      "description": "等待旧进程退出的策略。可整体省略。",
+      "description": "等待旧进程退出的策略。可整体省略。loader 按配置 version 决定使用哪个字段并做互斥校验：version 1 用 pid，version 2 用 pids，两版字段不可混用（本 Schema 为编写辅助，同时列出两者，实际以 loader 校验为准）。",
       "properties": {
         "pid": {
           "type": "integer",
-          "default": -1,
-          "description": "等待退出的旧进程 PID；0 或 -1 表示跳过等待阶段。"
+          "description": "已弃用，仅 version 1 使用：等待退出的旧进程 PID；0、-1 或省略表示跳过等待阶段。version 2 配置中出现此字段会校验报错（请改用 pids）。"
+        },
+        "pids": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 },
+          "description": "version 2 的正式字段：等待退出的旧进程 PID 列表，等其中所有进程都退出后才继续。省略或空数组表示跳过等待阶段；给出元素则每项必须为正整数（非正数会校验报错）。"
         },
         "timeout": {
           "type": ["integer", "null"],
