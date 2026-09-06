@@ -34,8 +34,9 @@ func Load(path string) (*Config, error) {
 //
 // version 1（旧产家兼容）：仅认 wait.pid，pid > 0 时折入 PIDs；出现非空
 // wait.pids 视为产家把 version 写错，直接报错以免等待被静默跳过。
-// version 2（推荐结构）：仅认 wait.pids，元素必须全部为正整数；出现
-// wait.pid 直接报错，避免未知字段被 Go 静默忽略导致 wait 阶段被跳过。
+// version 2（推荐结构）：仅认 wait.pids；出现 wait.pid 直接报错，避免未知
+// 字段被 Go 静默忽略导致 wait 阶段被跳过。pids 中的非正整数元素不阻断流程，
+// 记入 Config.Warnings 后内部忽略，避免产家配置瑕疵导致无法更新与重启。
 func (c *Config) normalize() error {
 	w := &c.Wait
 	switch v := int(c.Version); v {
@@ -51,11 +52,15 @@ func (c *Config) normalize() error {
 		if w.PID != nil {
 			return errors.New("wait.pid is not supported in config version 2: use wait.pids instead")
 		}
+		valid := w.PIDs[:0]
 		for i, p := range w.PIDs {
 			if p <= 0 {
-				return fmt.Errorf("wait.pids[%d] must be a positive integer, got %d", i, p)
+				c.Warnings = append(c.Warnings, fmt.Sprintf("ignoring invalid wait.pids[%d]=%d: pid must be a positive integer", i, p))
+				continue
 			}
+			valid = append(valid, p)
 		}
+		w.PIDs = valid
 	}
 	return nil
 }
