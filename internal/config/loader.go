@@ -21,10 +21,43 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse config %q: %w", path, err)
 	}
 	cfg.applyDefaults()
+	if err := cfg.normalize(); err != nil {
+		return nil, err
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	return &cfg, nil
+}
+
+// normalize 按配置 version 把 wait 归一化为统一的 PIDs 内部表示。
+//
+// version 1（旧产家兼容）：仅认 wait.pid，pid > 0 时折入 PIDs；出现非空
+// wait.pids 视为产家把 version 写错，直接报错以免等待被静默跳过。
+// version 2（推荐结构）：仅认 wait.pids，元素必须全部为正整数；出现
+// wait.pid 直接报错，避免未知字段被 Go 静默忽略导致 wait 阶段被跳过。
+func (c *Config) normalize() error {
+	w := &c.Wait
+	switch v := int(c.Version); v {
+	case 1:
+		if len(w.PIDs) > 0 {
+			return errors.New("wait.pids requires config version 2: version 1 only supports wait.pid")
+		}
+		if w.PID != nil && *w.PID > 0 {
+			w.PIDs = []int{*w.PID}
+		}
+		w.PID = nil
+	case 2:
+		if w.PID != nil {
+			return errors.New("wait.pid is not supported in config version 2: use wait.pids instead")
+		}
+		for i, p := range w.PIDs {
+			if p <= 0 {
+				return fmt.Errorf("wait.pids[%d] must be a positive integer, got %d", i, p)
+			}
+		}
+	}
+	return nil
 }
 
 // applyDefaults 填充文档规定的默认值。
@@ -49,12 +82,12 @@ func (c *Config) applyDefaults() {
 // Validate 校验版本号、必填字段、绝对路径与 backup.location 位置。
 func (c *Config) Validate() error {
 	switch v := int(c.Version); {
-	case v == 1:
-		// 当前支持版本
-	case v > 1:
+	case v == 1 || v == 2:
+		// 当前支持版本：1 = 旧产家兼容路径（wait.pid），2 = 推荐结构（wait.pids）
+	case v > 2:
 		return fmt.Errorf("unsupported config version %d: please upgrade the updater tool", v)
 	default:
-		return fmt.Errorf("invalid config version %d: expected 1", v)
+		return fmt.Errorf("invalid config version %d: expected 1 or 2", v)
 	}
 
 	if c.Update.Source == "" {
