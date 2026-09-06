@@ -58,6 +58,16 @@ func main() {
 		fmt.Fprintln(os.Stdout, buildInfoJSON())
 		ui.Teardown()
 		return
+	case "--check":
+		if len(args) < 2 {
+			ui.SetupCLI()
+			usage(os.Stderr)
+			ui.Teardown()
+			exitCode = 1
+			return
+		}
+		exitCode = runCheck(args[1])
+		return
 	}
 
 	cfg, err := config.Load(args[0])
@@ -94,9 +104,45 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: updater <config.json>")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Options:")
-	fmt.Fprintln(w, "  -h, --help     Show this help message")
+	fmt.Fprintln(w, "  -h, --help       Show this help message")
 	fmt.Fprintln(w, "  -v, --version    Show version (e.g. 0.1.0)")
 	fmt.Fprintln(w, "  --build-info     Show build info as JSON")
+	fmt.Fprintln(w, "  --check <config.json>  Validate config and environment without running")
+}
+
+// runCheck 实现 --check：解析并校验配置（config.Load），再做只读的环境预检
+// （runner.Preflight），只报告结论，不执行任何更新操作。
+func runCheck(configPath string) int {
+	ui.SetupCLI()
+	defer ui.Teardown()
+
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "config error: %v\n", err)
+		return 1
+	}
+
+	report := runner.Preflight(cfg)
+	// 配置归一化告警（如被忽略的非法 pids）与环境预检告警统一输出，均为非致命
+	for _, w := range cfg.Warnings {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+	}
+	for _, w := range report.Warnings {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+	}
+	if len(report.Errors) > 0 {
+		for _, e := range report.Errors {
+			fmt.Fprintf(os.Stderr, "error: %s\n", e)
+		}
+		fmt.Fprintln(os.Stderr, "check failed: preflight reported errors that would fail a real run")
+		return 1
+	}
+	totalWarnings := len(cfg.Warnings) + len(report.Warnings)
+	fmt.Printf("check: config OK (version %d), source=%s target=%s\n", int(cfg.Version), cfg.Update.Source, cfg.Update.Target)
+	if totalWarnings > 0 {
+		fmt.Printf("check: %d non-fatal warning(s) reported above\n", totalWarnings)
+	}
+	return 0
 }
 
 // cleanVersion 返回不含 v 前缀与 + 构建元数据的版本号（如 0.1.0 / 0.2.3-rc.1），
