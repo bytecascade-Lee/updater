@@ -48,10 +48,16 @@ type Runtime struct {
 
 // Wait 等待旧进程退出的策略。
 type Wait struct {
-	PID       int  `json:"pid"`       // 默认 -1；0 或 -1 时跳过等待阶段
-	Timeout   *int `json:"timeout"`   // 默认 5000 ms
-	ForceKill bool `json:"forceKill"` // 超时后是否强制终止
-	Interval  *int `json:"interval"`  // 默认 250 ms
+	// PID 旧版单进程字段，仅 config version 1 使用（已弃用）。
+	// 为 nil、0 或 -1 时跳过等待阶段；version 2 配置中出现此字段将校验报错。
+	PID *int `json:"pid"`
+	// PIDs 等待退出的旧进程 PID 列表，config version 2 的正式字段：
+	// 等待其中所有进程都退出后才继续；省略或空数组表示跳过等待阶段，
+	// 一旦给出元素则要求全部为正整数。version 1 配置中出现非空列表将校验报错。
+	PIDs      []int `json:"pids"`
+	Timeout   *int  `json:"timeout"`   // 默认 5000 ms
+	ForceKill bool  `json:"forceKill"` // 超时后是否强制终止
+	Interval  *int  `json:"interval"`  // 默认 250 ms
 }
 
 // Update 文件替换核心操作。
