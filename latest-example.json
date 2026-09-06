@@ -1,6 +1,6 @@
 {
     "version": "",
-    "schemaVersion": 1,
+    "schemaVersion": 2,
     "publishDate": "ISO 8601",
     "windows": {
         "x86_64": {
