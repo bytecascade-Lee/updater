@@ -20,7 +20,7 @@ func Run(cfg *config.Config, prog *ui.Progress) int {
 	}
 
 	// 2. update
-	backupLocation, err := ExecuteUpdate(&cfg.Update, prog)
+	backupLocation, err := ExecuteUpdate(&cfg.Update, cfg.Runtime.LogFile, prog)
 	if err != nil {
 		logger.Errorf("update stage failed: %v", err)
 		return 3
