@@ -80,6 +80,10 @@ func main() {
 	if closer != nil {
 		defer closer.Close()
 	}
+	// 配置加载期（logger 初始化前）产生的非致命告警，待日志就绪后输出
+	for _, warn := range cfg.Warnings {
+		logger.Warnf("config warning: %s", warn)
+	}
 	logger.Infof("config loaded: version=%d target=%s", int(cfg.Version), cfg.Update.Target)
 
 	exitCode = runner.Run(cfg, prog)
