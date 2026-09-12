@@ -123,11 +123,11 @@ updater/
 ├── cmd/updater/          # CLI entrypoint
 ├── internal/
 │   ├── config/           # JSON config parsing & validation
-│   ├── logger/           # Logging (file + console)
+│   ├── logger/           # Logging (console + file, independent levels, child output capture)
 │   ├── runner/           # Core pipeline orchestration
-│   │   ├── orchestrator.go   # wait → update → launch → rollback
+│   │   ├── orchestrator.go   # wait → update → launch → (rollback | backup cleanup)
 │   │   ├── wait.go           # Wait for old process exit
-│   │   ├── update.go         # Backup, clean, copy
+│   │   ├── update.go         # Backup, clean, copy, backup cleanup
 │   │   ├── launch.go         # Launch new process
 │   │   └── rollback.go       # Restore backup
 │   └── ui/               # Progress bar & console output
