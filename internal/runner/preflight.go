@@ -32,13 +32,13 @@ func Preflight(cfg *config.Config) PreflightResult {
 		res.Errors = append(res.Errors, fmt.Sprintf("launch.execution.path %q: %v", cfg.Launch.Execution.Path, err))
 	}
 
-	// logFile 非空时其父目录若已存在则必须是目录（logger 会自行 MkdirAll，这里只做可静态判断的部分）
-	if lf := cfg.Runtime.LogFile; lf != "" {
+	// runtime.log.file 非空时其父目录若已存在则必须是目录（logger 会自行 MkdirAll，这里只做可静态判断的部分）
+	if lf := cfg.Runtime.Log.File; lf != "" {
 		if info, err := os.Stat(filepath.Dir(lf)); err == nil && !info.IsDir() {
-			res.Errors = append(res.Errors, fmt.Sprintf("runtime.logFile parent %q: not a directory", filepath.Dir(lf)))
+			res.Errors = append(res.Errors, fmt.Sprintf("runtime.log.file parent %q: not a directory", filepath.Dir(lf)))
 		}
 		if winutil.IsPathInside(lf, cfg.Update.Target) {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("runtime.logFile %q is inside target %q: it will be skipped during update", lf, cfg.Update.Target))
+			res.Warnings = append(res.Warnings, fmt.Sprintf("runtime.log.file %q is inside target %q: it will be skipped during update", lf, cfg.Update.Target))
 		}
 	}
 
