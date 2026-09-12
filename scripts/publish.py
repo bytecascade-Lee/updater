@@ -237,7 +237,7 @@ def build_latest_json(release_version: str, assets: dict, make_url) -> dict:
         "version": release_version,
         # schemaVersion 与 updater 配置 version 同义：表示该版本更新器最高支持的
         # 配置版本（对应 internal/config/loader.go 的 Validate），须与之保持同步
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "publishDate": datetime.datetime.now().astimezone().isoformat(),
         "windows": windows,
     }
