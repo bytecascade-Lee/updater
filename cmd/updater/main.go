@@ -81,7 +81,10 @@ func main() {
 
 	ui.Setup(cfg.Runtime.Headless)
 	prog := ui.NewProgress(!cfg.Runtime.Headless)
-	closer, err := logger.Init(cfg.Runtime.LogFile, cfg.Runtime.Headless, prog.Clear)
+	closer, err := logger.Init(cfg.Runtime.Log.File, cfg.Runtime.Headless, logger.Levels{
+		Console: cfg.Runtime.Log.Level.Console,
+		File:    cfg.Runtime.Log.Level.File,
+	}, prog.Clear)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "logger init error: %v\n", err)
 		exitCode = 1
@@ -94,7 +97,10 @@ func main() {
 	for _, warn := range cfg.Warnings {
 		logger.Warnf("config warning: %s", warn)
 	}
-	logger.Infof("config loaded: version=%d target=%s", int(cfg.Version), cfg.Update.Target)
+	logger.Infof(
+		"config loaded: version=%d target=%s consoleLevel=%s fileLevel=%s",
+		int(cfg.Version), cfg.Update.Target, cfg.Runtime.Log.Level.Console, cfg.Runtime.Log.Level.File,
+	)
 
 	exitCode = runner.Run(cfg, prog)
 	ui.Teardown()
