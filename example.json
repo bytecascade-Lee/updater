@@ -1,9 +1,15 @@
 {
     "$schema": "./config.schema.json",
-    "version": 2,
+    "version": 3,
     "runtime": {
         "headless": false,
-        "logFile": ""
+        "log": {
+            "file": "",
+            "level": {
+                "console": "info",
+                "file": "debug"
+            }
+        }
     },
     "wait": {
         "pids": [
@@ -22,7 +28,8 @@
         "backup": {
             "enabled": true,
             "location": "",
-            "exclude": []
+            "exclude": [],
+            "cleanupOnSuccess": false
         }
     },
     "launch": {
@@ -38,7 +45,9 @@
         },
         "lifecycle": {
             "stayAlive": -1,
-            "captureOutput": true
+            "captureOutput": true,
+            "captureFormat": "log",
+            "captureToFile": true
         }
     },
     "rollback": {
