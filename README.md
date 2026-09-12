@@ -120,11 +120,11 @@ updater/
 ├── cmd/updater/          # CLI 入口
 ├── internal/
 │   ├── config/           # JSON 配置解析与校验
-│   ├── logger/           # 日志（支持文件 + 控制台）
+│   ├── logger/           # 日志（控制台/文件双路，级别各自独立，含子进程输出捕获）
 │   ├── runner/           # 核心流程编排
-│   │   ├── orchestrator.go   # wait → update → launch → rollback
+│   │   ├── orchestrator.go   # wait → update → launch →（rollback | 清理备份）
 │   │   ├── wait.go           # 等待旧进程退出
-│   │   ├── update.go         # 备份、清理、复制
+│   │   ├── update.go         # 备份、清理、复制、备份清理
 │   │   ├── launch.go         # 启动新进程
 │   │   └── rollback.go       # 回滚还原
 │   └── ui/               # 进度条与控制台输出
