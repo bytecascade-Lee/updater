@@ -2,6 +2,7 @@ package runner
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,12 @@ import (
 )
 
 // ExecuteLaunch 构建并启动新进程，按 lifecycle.stayAlive 决定分离、守护或驻留行为。
+//
+// 驻留模式（stayAlive != 0）下若 captureOutput 为 true，子进程 stdout/stderr 由
+// logger.CaptureWriter 接管：captureFormat 决定是经 logrus 格式化（log，默认，带时间戳
+// 与级别）还是原样透传（raw，不附加任何日志信息）；captureToFile 决定捕获内容是否写入
+// 日志文件（默认写入，且 log 形态下忽略文件级别阈值，保证捕获内容全部落盘）。
+// 子进程退出或守护超时后由 flushCapture 刷出最后一段未成行的残留。
 func ExecuteLaunch(l *config.Launch, prog *ui.Progress) error {
 	logger.Infof("launch stage started: mode=%s path=%s stayAlive=%d captureOutput=%v", l.Execution.Mode, l.Execution.Path, l.Lifecycle.StayAlive, l.Lifecycle.CaptureOutput)
 	exe := l.Execution
@@ -58,12 +65,22 @@ func ExecuteLaunch(l *config.Launch, prog *ui.Progress) error {
 	}
 
 	// 驻留模式：captureOutput 时接管 stdout/stderr（stayAlive=0 时强制忽略）
+	var captured io.Writer
 	if l.Lifecycle.CaptureOutput {
-		// capture 模式：子进程输出将写入日志，进度条不再显示
+		// capture 模式：子进程输出改由捕获 writer 投递，进度条不再显示（避免与输出交错）
 		prog.Finish()
-		w := logger.Writer()
-		cmd.Stdout = w
-		cmd.Stderr = w
+		captured = logger.CaptureWriter(logger.CaptureOptions{
+			LogFormat: l.Lifecycle.CaptureFormatOrDefault() == config.CaptureFormatLog,
+			ToFile:    l.Lifecycle.CaptureToFileEnabled(),
+		})
+		cmd.Stdout = captured
+		cmd.Stderr = captured
+		// 子进程退出 / 守护超时后，把最后一段没有换行符的残留刷出
+		defer flushCapture(captured)
+		logger.Infof(
+			"capturing child output: format=%s toFile=%v",
+			l.Lifecycle.CaptureFormatOrDefault(), l.Lifecycle.CaptureToFileEnabled(),
+		)
 	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start process: %w", err)
@@ -108,4 +125,11 @@ func envKV(env map[string]string) []string {
 		out = append(out, k+"="+v)
 	}
 	return out
+}
+
+// flushCapture 刷出捕获 writer 中尚未成行的残留字节（raw 形态无缓冲，为空操作）。
+func flushCapture(w io.Writer) {
+	if f, ok := w.(logger.Flusher); ok {
+		f.Flush()
+	}
 }
