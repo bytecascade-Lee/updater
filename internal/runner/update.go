@@ -66,6 +66,41 @@ func ExecuteUpdate(upd *config.Update, logFile string, prog *ui.Progress) (strin
 	return backupLocation, nil
 }
 
+// CleanupBackup 删除本次备份目录（best-effort）。
+//
+// 调用时机：**仅在 launch 阶段成功返回之后**（见 orchestrator.Run）。此刻更新已确认完成、
+// 回滚不再可能，备份不再有用途；反过来，只要 launch 仍有失败可能就必须留着备份。
+//
+// 失败只记警告、不影响流程（更新本身已成功）：Windows 下备份内若仍有被占用的文件，
+// 删除会失败，此时保留备份目录（日志给出路径，待人工清理）。
+func CleanupBackup(upd *config.Update, backupLocation string, prog *ui.Progress) {
+	if backupLocation == "" {
+		return
+	}
+	// 防呆 1：盘根等"自身即父目录"的路径拒绝删除（location 由配置给定，可能被写错）
+	if parent := filepath.Dir(backupLocation); parent == backupLocation {
+		logger.Warnf("skip backup cleanup: %q looks like a volume root", backupLocation)
+		return
+	}
+	// 防呆 2：备份目录若是 target 自身或其祖先，删掉等于连程序一起删
+	if winutil.IsPathInside(upd.Target, backupLocation) {
+		logger.Warnf("skip backup cleanup: %q contains update.target %q", backupLocation, upd.Target)
+		return
+	}
+	if _, err := os.Stat(backupLocation); err != nil {
+		logger.Infof("backup cleanup skipped: %q is not accessible (%v)", backupLocation, err)
+		return
+	}
+	prog.Update("[cleanup] removing backup %s", backupLocation)
+	if err := os.RemoveAll(backupLocation); err != nil {
+		logger.Warnf("backup cleanup failed for %q: %v", backupLocation, err)
+		prog.Update("[cleanup] backup removal failed: %s", backupLocation)
+		return
+	}
+	logger.Infof("backup cleanup completed: %s removed", backupLocation)
+	prog.Update("[cleanup] backup removed: %s", filepath.Base(backupLocation))
+}
+
 // buildExcludeSet 构建备份排除集合：用户 exclude 列表 + updater 自身与
 // 更新器日志文件（隐式注入，均为可空项）。
 func buildExcludeSet(exclude []string, implicit ...string) map[string]struct{} {
