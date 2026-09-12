@@ -4,6 +4,53 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## 0.3.0
+
+### Breaking Changes
+
+- 配置新增 version 3：日志字段由 `runtime.logFile`（路径）与 `runtime.log.consoleLevel` / `runtime.log.fileLevel`（扁平级别）归位为 `runtime.log.file` 与 `runtime.log.level.{console,file}`；version 1（`wait.pid` + `logFile`）与 version 2（`wait.pids` + `logFile` + 扁平级别）仍完整兼容，`Validate` 的版本门由「1 或 2」放宽为「1 / 2 / 3」（`internal/config/loader.go`、`internal/config/schema.go`）
+- **跨版本门禁**：旧更新器最高支持 version 2，读到 version 3 配置会以 `unsupported config version 3: please upgrade the updater tool` 拒绝执行；产家须在确认目标机均为新版更新器后再切换 version 3，过渡期应保持旧版本号并双写新旧日志键
+
+### Added
+
+- 新增 `Runtime.Log` 三级结构与 `Log` / `LogLevel` 类型，支持 `runtime.log.file`、`runtime.log.level.console`、`runtime.log.level.file`；旧字段 `logFile`、`consoleLevel`、`fileLevel` 保留为跨版本兜底（`internal/config/schema.go`）
+- 新增 `update.backup.cleanupOnSuccess`：launch 阶段成功返回后 best-effort 清理本次备份目录，失败仅告警（`internal/config/schema.go`、`internal/runner/orchestrator.go`）
+- 新增 `launch.lifecycle.captureFormat`（`log` 经 logrus 格式化 / `raw` 字节原样透传）与 `captureToFile`（`*bool`，省略默认 `true`，以指针区分显式 `false`）（`internal/config/schema.go`）
+- 新增 `CaptureFormatOrDefault`、`CaptureToFileEnabled` 辅助方法与捕获格式常量，统一输出捕获的默认值与判定逻辑（`internal/config/schema.go`）
+- 新增 `runner.CleanupBackup`：删除备份目录并输出开始/完成/失败提示，拒绝删除盘根与包含 `update.target` 的路径以免误删程序自身（`internal/runner/update.go`）
+- 新增 `logger.CaptureWriter` / `CaptureOptions` / `Flusher` 接管子进程 stdout/stderr，支持 `log`/`raw` 形态与是否落盘；`log` 形态按行缓冲投递，`raw` 形态原样透传（`internal/logger/log.go`）
+- 新增 `logger.Init` 的 `Levels` 入参，控制台与日志文件各自独立设定最低级别，由两个独立 logrus 实例承载，任一路不存在时静默（`internal/logger/log.go`、`cmd/updater/main.go`）
+- 新增 `logger.writeForced`：用 Formatter 现场格式化后直接写 `Out`，绕过文件一路级别阈值强制落盘捕获内容，保证 `captureToFile` 为真时全部写入（`internal/logger/log.go`）
+- 新增 `logger.lockedWriter` 串行化 logrus 与捕获输出的底层写入，避免并发下同一行被撕裂（`internal/logger/log.go`）
+- 新增 `logger.parseLevel`：空值或非法级别名防御性回退 `info`，日志初始化不因配置瑕疵失败（`internal/logger/log.go`）
+- 新增 `normPathSet` 辅助，与 runner 侧排除/保留集合同构，用于 `backup.location` 落点校验（`internal/config/loader.go`）
+- 新增 `config.schema.json` 的 `logLevelName` 定义，取值对齐 `logrus.ParseLevel`，空串表示默认 `info`（`config.schema.json`）
+- 新增 `scripts/common/gh.py` GitHub CLI 操作封装：`require_auth()` 鉴权预检、`list_workflows()` / `list_runs()` / `list_dir_names()` 枚举、`download_run_log()` 下载 run 日志 zip 并做魔数校验、`http_status()` 状态码解析，统一 `GhError` / `GhAuthError` 异常体系
+- 新增 `scripts/download_ci_logs.py` 下载 GitHub Actions 日志归档：按 workflow 显示名分组归档到 `release/CI-CD/logs/<workflow名>/`，支持 `--repo` / `GITHUB_REPOSITORY` / git remote 三种仓库来源、`--workflow` / `--since` / `--include-running` / `--limit` 过滤、增量跳过已存在 zip、`--dry-run` 预览与 `--interval` 限流
+- 新增 GitHub 内部自动 workflow（如 Dependency Graph）白名单过滤：以 `.github/workflows` 目录文件与 workflows API 路径对比构建白名单，默认跳过其 run，`--include-gh-runs` 可放开（`scripts/download_ci_logs.py`）
+
+### Changed
+
+- 重构 `normalizeLog()`：改为按所声明 version 的原生字段优先、另一形态兜底取值（v1/v2 走 `logFile` 与扁平级别，v3 走 `log.file` 与 `log.level.*`），归一化后旧字段一律清空；被采用的字段若非版本原生字段则记一条告警说明其归属版本（`internal/config/loader.go`）
+- 重构 `applyDefaults()`：日志路径与级别默认值收口到 `normalizeLog()`，避免提前预填默认值遮蔽旧扁平字段导致取值分支失效（`internal/config/loader.go`）
+- 调整 `Validate()`：版本门放宽为 1/2/3，日志路径校验改用 `runtime.log.file`，并新增 `launch.lifecycle.captureFormat` 枚举校验（`internal/config/loader.go`）
+- 调整 `normalize()`：`wait.pid` 的拒绝逻辑由 version 2 扩展到 version 3（`internal/config/loader.go`）
+- 放开 `backup.location` 落点校验：位于 `target` 内部时须同时命中某个 `backup.exclude` 条目与某个 `update.preserve` 条目才放行并追加非致命告警，缺任一条分别报错并指明缺失项（`internal/config/loader.go`）
+- 调整 launch 捕获输出：驻留模式下子进程 stdout/stderr 由 `logger.Writer` 改为 `logger.CaptureWriter`，并新增 `flushCapture` 在子进程退出或守护超时后刷出末尾未成行残留（`internal/runner/launch.go`）
+- 调整日志路径来源：`Preflight`、`ExecuteUpdate` 与 `logger.Init` 统一由 `cfg.Runtime.LogFile` 改为归一化后的 `cfg.Runtime.Log.File`，避免旧字段被清空后相关逻辑被静默跳过（`internal/runner/preflight.go`、`internal/runner/orchestrator.go`、`cmd/updater/main.go`）
+- 调整日志投递为逐路进行，`lineHook` 仅挂控制台一路，避免文件日志触发进度条清行（`internal/logger/log.go`）
+- 补充 `ExecuteLaunch`、`ExecuteUpdate`、`Run` 文档注释，说明捕获格式与落盘规则、刷新时机、备份存在与仍需回滚的等价关系及被强杀/断电时备份残留的边界情况（`internal/runner/launch.go`、`internal/runner/update.go`、`internal/runner/orchestrator.go`）
+- 升级示例配置到 version 3：`runtime` 改为 `log.file` 与 `log.level.*` 形态（示例级别 `console=info`、`file=debug`），`update.backup` 新增 `cleanupOnSuccess`，`launch.lifecycle` 新增 `captureFormat` / `captureToFile`（`example.json`、`docs/dev/example.json`）
+- 更新 `config.schema.json` 为三版并行：version 枚举扩为 1/2/3，`runtime.logFile` 等旧字段标注为已弃用但允许，补充 `runtime.log`、`update.backup.cleanupOnSuccess`、`launch.lifecycle.captureFormat` / `captureToFile` 与 `logLevelName`，`backup.location` 说明改为允许位于 `target` 内部但须同时命中 `backup.exclude` 与 `update.preserve`
+- 补充版本兼容、日志双路与捕获输出、备份清理的测试用例：`TestLogFieldVersionCompat`（v1/v2/v3 取值次序与跨版本告警）、`TestLogLevelNormalize`、`TestBackupLocationPlacement`、`TestCaptureFields`、`TestCaptureLogFormatIgnoresFileLevel` 等（`internal/config/loader_test.go`、`internal/logger/log_test.go`、`internal/runner/cleanup_test.go`、`internal/runner/preflight_test.go`）
+- 同步文档：`README.md` / `README-en-US.md` 补充日志双路、输出捕获与备份清理的阶段说明，`docs/dev/json配置说明.md`、`docs/dev/开发手册.md`、`docs/config-schema-review.md` 同步新字段、校验规则与版本矩阵
+
+### Removed
+
+- 移除 `logger.Writer()`，由 `logger.CaptureWriter()` 取代（`internal/logger/log.go`）
+
+---
+
 ## 0.2.0
 
 ### Breaking Changes
