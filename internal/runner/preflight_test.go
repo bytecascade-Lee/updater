@@ -77,7 +77,7 @@ func TestPreflightLogFileWarnings(t *testing.T) {
 	// 日志文件位于 target 内：只读预检应给出非致命警告，不阻断
 	logInside := filepath.Join(tgt, "logs", "up.log")
 	cfg := &config.Config{
-		Runtime: config.Runtime{LogFile: logInside},
+		Runtime: config.Runtime{Log: config.Log{File: logInside}},
 		Update:  config.Update{Source: dir, Target: tgt},
 		Launch:  config.Launch{Execution: config.Execution{Path: exe}},
 	}
@@ -85,7 +85,7 @@ func TestPreflightLogFileWarnings(t *testing.T) {
 	if len(res.Errors) != 0 {
 		t.Fatalf("unexpected errors: %v", res.Errors)
 	}
-	if len(res.Warnings) == 0 || !strings.Contains(res.Warnings[0], "runtime.logFile") {
-		t.Fatalf("want warning about runtime.logFile inside target, got %v", res.Warnings)
+	if len(res.Warnings) == 0 || !strings.Contains(res.Warnings[0], "runtime.log.file") {
+		t.Fatalf("want warning about runtime.log.file inside target, got %v", res.Warnings)
 	}
 }
