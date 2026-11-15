@@ -3,7 +3,7 @@ name: Release
 on:
     push:
         # 只匹配 v 开头的 tag（v0.1.0、v0.1.0-rc.1 等）
-        # 含 alpha/beta 的在 release_ci.py 内校验并报错
+        # 含 alpha/beta 的在 scripts/release.py validate 内校验并报错
         tags:
             - 'v*'
     workflow_dispatch:
@@ -35,15 +35,23 @@ jobs:
             -   name: Setup uv
                 uses: astral-sh/setup-uv@v5
 
+            # 版本号只由 scripts/release.py 从 GitHub 环境变量推导，workflow 不重复实现；
+            # 这一步只为尽早失败：alpha/beta 不允许发布
             -   name: Check version (fail fast on alpha/beta)
                 env:
                     INPUT_VERSION: ${{ inputs.version }}
-                run: uv run python -c "import sys; sys.path.insert(0, 'scripts'); from release_ci import ci_version; ci_version()"
+                run: uv run --no-dev python scripts/release.py validate
 
     build:
-        name: Build & upload assets
+        name: Build ${{ matrix.target }}
         needs: validate
         runs-on: windows-latest
+        strategy:
+            # 一个架构失败不影响另一个：先看全貌再决定是否重跑
+            fail-fast: false
+            matrix:
+                # 与 scripts/common/support.py 的 MATRIX 保持一致
+                target: [x86_64, arm64]
         steps:
             -   name: Checkout
                 uses: actions/checkout@v4
@@ -58,31 +66,18 @@ jobs:
                 with:
                     go-version-file: go.mod
 
-            # 版本号/arch/产物命名全部由 release_ci.py 从 GitHub 环境变量推导，workflow 不再重复实现
-            # 两个架构在同一 job 内串行构建；产物文件名含架构名（updater-<版本>-windows-<架构>.exe），互不覆盖
-            -   name: Build x86_64
+            # 产物命名（updater-<版本>-windows-<架构>.exe）由 build/packager 唯一决定
+            -   name: Build ${{ matrix.target }}
                 env:
                     INPUT_VERSION: ${{ inputs.version }}
-                run: uv run python scripts/release_ci.py build --target x86_64
-
-            -   name: Build arm64
-                env:
-                    INPUT_VERSION: ${{ inputs.version }}
-                run: uv run python scripts/release_ci.py build --target arm64
+                run: uv run --no-dev python scripts/release.py build --target ${{ matrix.target }}
 
             # 各架构上传独立 artifact（name 区分），避免同名覆盖；release job 以 release-assets-* 下载合并
-            -   name: Upload x86_64 assets
+            -   name: Upload ${{ matrix.target }} assets
                 uses: actions/upload-artifact@v7
                 with:
-                    name: release-assets-x86_64
-                    path: updater-*-windows-x86_64.exe
-                    if-no-files-found: error
-
-            -   name: Upload arm64 assets
-                uses: actions/upload-artifact@v7
-                with:
-                    name: release-assets-arm64
-                    path: updater-*-windows-arm64.exe
+                    name: release-assets-${{ matrix.target }}
+                    path: updater-*-windows-${{ matrix.target }}.exe
                     if-no-files-found: error
 
     release:
@@ -117,7 +112,7 @@ jobs:
                     }
 
             # 先发布 GitHub Release，后同步发布 CNB Release（含自动更新清单），
-            # 逻辑集中在 scripts/publish.py
+            # 逻辑集中在 scripts/release.py publish
             -   name: Publish GitHub & CNB releases
                 env:
                     GH_TOKEN: ${{ github.token }}
@@ -125,4 +120,4 @@ jobs:
                     CNB_REPO: ordinary-glory/updater
                     DRAFT_RELEASE: ${{ inputs.draft }}
                     INPUT_VERSION: ${{ inputs.version }}
-                run: uv run python scripts/publish.py
+                run: uv run --no-dev python scripts/release.py publish

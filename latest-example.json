@@ -1,17 +1,17 @@
 {
-    "version": "",
-    "schemaVersion": 2,
-    "publishDate": "ISO 8601",
+    "version": "0.3.0",
+    "schemaVersion": 3,
+    "publishDate": "2026-11-15T20:00:00+08:00",
     "windows": {
         "x86_64": {
-            "url": "",
-            "sha256": "",
-            "size": "bytes"
+            "url": "https://github.com/bytecascade-Lee/updater/releases/download/v0.3.0/updater-0.3.0-windows-x86_64.exe",
+            "sha256": "3f1c2a4b5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708",
+            "size": 3355443
         },
         "arm64": {
-            "url": "",
-            "sha256": "",
-            "size": "bytes"
+            "url": "https://github.com/bytecascade-Lee/updater/releases/download/v0.3.0/updater-0.3.0-windows-arm64.exe",
+            "sha256": "8a7b6c5d4e3f2019a8b7c6d5e4f30219a8b7c6d5e4f30219a8b7c6d5e4f30219",
+            "size": 3407872
         }
     }
 }

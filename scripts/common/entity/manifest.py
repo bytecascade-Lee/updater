@@ -76,6 +76,46 @@ class Manifest:
             }
         return data
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Manifest:
+        """按清单契约解析 dict（字段名固定为 camelCase，缺失或类型不符即报错）。"""
+        missing = [key for key in ("version", "schemaVersion", "publishDate") if key not in data]
+        if missing:
+            raise ValueError(f"清单缺少字段: {', '.join(missing)}")
+
+        version = data["version"]
+        schema_version = data["schemaVersion"]
+        publish_date = data["publishDate"]
+        if not isinstance(version, str) or not isinstance(schema_version, int) or not isinstance(publish_date, str):
+            raise ValueError("清单 version / schemaVersion / publishDate 类型不符")
+
+        platforms: dict[str, dict[str, PlatformEntry]] = {}
+        for os_name, arches in data.items():
+            if os_name in {"version", "schemaVersion", "publishDate"}:
+                continue
+            if not isinstance(arches, dict):
+                raise ValueError(f"清单平台段 {os_name!r} 必须是对象")
+            platforms[os_name] = {}
+            for arch, entry in arches.items():
+                if not isinstance(entry, dict):
+                    raise ValueError(f"清单 {os_name}.{arch} 必须是对象")
+                try:
+                    platforms[os_name][arch] = PlatformEntry(
+                        url=str(entry["url"]),
+                        sha256=str(entry["sha256"]),
+                        size=int(entry["size"]),
+                    )
+                except KeyError as exc:
+                    raise ValueError(f"清单 {os_name}.{arch} 缺少字段: {exc}") from exc
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"清单 {os_name}.{arch} 字段类型不符: {exc}") from exc
+        return cls(
+            version=version,
+            schema_version=schema_version,
+            publish_date=publish_date,
+            platforms=platforms,
+        )
+
 
 def build(
     version: str,
