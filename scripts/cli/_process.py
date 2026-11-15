@@ -1,101 +1,196 @@
-"""外部命令的统一执行入口。
+#!/usr/bin/env python3
+# -*- coding: UTF-8 -*-
 
-所有 CLI 封装（git / gh / cnb / go / uv）都经此执行，保证三件事一致：
-
-- 编码：固定 utf-8 + errors="replace"，Windows 控制台输出中文时不会因 GBK 解码失败；
-- 错误：非零退出码统一翻译为 [`ProcessError`]，调用方只处理一种异常；
-- 缺失：找不到可执行文件时给出可操作的提示，而不是裸 FileNotFoundError。
-
-本模块不做业务判断，也不解析输出内容。
+"""
+启动并回收外部进程
 """
 
-from __future__ import annotations
-
+import os
 import shutil
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
+from typing import Any, override
 
-# 外部命令可能输出非 UTF-8 字节；统一 replace，避免解码异常掩盖真实退出码
-_ENCODING = "utf-8"
-_ERRORS = "replace"
+from common.logger import debug
 
-
-class ProcessError(RuntimeError):
-    """外部命令执行失败（非零退出码、找不到可执行文件，或输出不符合预期）。"""
-
-    def __init__(self, argv: Sequence[str], returncode: int, detail: str = "") -> None:
-        self.argv = list(argv)
-        self.returncode = returncode
-        self.detail = detail.strip()
-        message = f"{' '.join(self.argv)} 失败（退出码 {returncode}）"
-        if self.detail:
-            message = f"{message}: {self.detail}"
-        super().__init__(message)
+# Windows 下 PATH 搜索时优先尝试的扩展名，顺序即优先级
+_WINDOWS_SUFFIXES = (".cmd", ".bat", ".exe")
+_ALL_WINDOWS_SUFFIXES = _WINDOWS_SUFFIXES + (".com",)
 
 
-def which(tool: str, hint: str = "") -> str:
-    """在 PATH 中查找可执行文件；找不到时抛出 ProcessError（退出码 127，与 shell 一致）。"""
-    found = shutil.which(tool)
-    if found is None:
-        message = f"未找到 {tool} 命令"
-        if hint:
-            message = f"{message}：{hint}"
-        raise ProcessError([tool], 127, message)
-    return found
+class ProcessError(Exception):
+    def __init__(
+        self,
+        argv: Sequence[str],
+        *,
+        return_code: int | None = None,
+        stdout: str = "",
+        stderr: str = "",
+        timed_out: bool = False,
+        not_found: bool = False,
+        timeout: float | int | None = None,
+    ) -> None:
+        """
+        外部进程无法启动、超时，或退出码不在允许集合内。
+
+        :param argv: 逻辑 argv，第一个元素是 program，不是 cmd.exe
+        :param return_code: 进程退出码，对应 subprocess.CompletedProcess.returncode；程序未启动时为 None
+        :param stdout: 捕获到的标准输出；capture=False 时为空串
+        :param stderr: 捕获到的标准错误；capture=False 时为空串
+        :param timed_out: 是否因超时被终止
+        :param not_found: 是否连可执行文件都没找到
+        :param timeout: 本次的超时秒数，仅用于把「等了多久」写进超时消息
+        """
+        if not argv:
+            raise ValueError("argv 不能为空")
+        self.argv = tuple(argv)
+        self.returncode = return_code
+        self.stdout = stdout
+        self.stderr = stderr
+        self.timed_out = timed_out
+        self.not_found = not_found
+        self.timeout = timeout
+        super().__init__(self._describe())
+
+    @property
+    def detail(self) -> str:
+        return (((self.stderr or "").strip() or (self.stdout or "") or "").strip())[:500]
+
+    def _describe(self) -> str:
+        command = " ".join(self.argv)
+        detail = f": {self.detail}" if self.detail else ""
+        if self.not_found:
+            return f"未找到可执行文件 {self.argv[0]!r}，请确认已安装并加入 PATH"
+        if self.timed_out:
+            waited = f"{self.timeout:g}s" if self.timeout is not None else ""
+            return f"{command!r} 执行超时{waited}{detail}"
+        return f"{command!r} 失败，退出码为 {self.returncode}{detail}"
+
+    @override
+    def __reduce__(self):
+        return self.__class__, (self.argv,), self.__dict__
+
+    @override
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self.args = (self._describe(),)
 
 
-def _env(env: Mapping[str, str] | None) -> dict[str, str] | None:
-    return dict(env) if env is not None else None
+def resolve(program: str, *, search_dir: Path | None = None) -> str:
+    """解析 program 为实际可执行文件路径
+
+    解析规则按优先级如下：
+        - 带路径分隔符或绝对路径：按路径直接使用，不做任何搜索，此时 ``search_dir`` 会被忽略
+        - 指定了 ``search_dir``：只在该目录内查找，Windows 上按 .cmd / .bat / .exe 优先级补全扩展名
+        - 其余情况：通过系统 ``PATH`` 搜索，Windows 上同样优先尝试特定扩展名
+
+    :param program: 逻辑 program 名称或路径，如 ``"git"``、``"./scripts/build.sh"``
+    :param search_dir: 限定搜索目录；None 表示走系统 PATH 搜索，若 program 已带路径分隔符，此参数无效
+
+    :raise ProcessError: 目标文件不存在或未找到（``not_found=True``）
+    """
+    candidate = Path(program)
+    if candidate.is_absolute() or os.sep in program or (os.altsep and os.altsep in program):
+        if candidate.is_file():
+            return os.path.abspath(str(candidate))
+        raise ProcessError([program], not_found=True)
+
+    for name in _candidate_names(program):
+        if search_dir is not None:
+            found = search_dir / name
+            if found.is_file():
+                return os.path.abspath(str(found))
+        else:
+            found = shutil.which(name)
+            if found:
+                return found
+    raise ProcessError([program], not_found=True)
+
+
+def _candidate_names(program: str) -> tuple[str, ...]:
+    """按平台给出候选文件名，Windows 且未带已知扩展名时，优先 .cmd / .bat / .exe"""
+    if os.name != "nt":
+        return (program,)
+    if program.lower().endswith(_ALL_WINDOWS_SUFFIXES):
+        return (program,)
+    return *[program + suffix for suffix in _WINDOWS_SUFFIXES], program
+
+
+def build_argv(argv: Sequence[str], *, search_dir: Path | None = None) -> list[str]:
+    """把逻辑 argv 中的 program 解析成真实路径"""
+    if not argv:
+        raise ValueError("argv 不能为空")
+    program, *rest = argv
+    return [resolve(program, search_dir=search_dir), *rest]
 
 
 def run(
     argv: Sequence[str],
     *,
     cwd: Path | None = None,
+    timeout: float | int | None = None,
     env: Mapping[str, str] | None = None,
-    check: bool = True,
-) -> subprocess.CompletedProcess[str]:
-    """执行命令并捕获文本输出。check=True 时非零退出码抛出 ProcessError。"""
+    capture: bool = True,
+    text: bool = True,
+    stdin: int | None = None,
+    allow: Collection[int] = (),
+    search_dir: Path | None = None,
+) -> subprocess.CompletedProcess[Any]:
+    """执行外部命令
+
+    :param argv:    逻辑 argv，如 ["git", "rev-parse", "HEAD"]
+    :param cwd:     工作目录；None 表示继承
+    :param timeout: 超时秒数；None 表示不限
+    :param env:     完整环境变量映射，替换语义；None 表示继承
+    :param capture: 是否捕获 stdout/stderr；False 时直接打印到控制台，返回的 CompletedProcess.stdout/stderr 是 None
+    :param text:    True 按 utf-8 解码为 str，False 返回原始 bytes
+    :param stdin: 默认继承；CI 传 subprocess.DEVNULL
+    :param allow:   **额外**允许的退出码；0 恒允许（"对象不存在"这类约定俗成的非零码放这里）
+    :param search_dir: 只在指定目录里解析 program；None 表示走系统 PATH
+
+    :raise ProcessError: 无法启动、超时，或退出码既不是 0 也不在 allow 内
+    """
+    debug(f"执行: {' '.join(argv)}（cwd={cwd or 'INHERIT'}）")
+    exec_argv = build_argv(argv, search_dir=search_dir)
+
+    kwargs: dict[str, Any] = {"cwd": cwd, "env": env, "check": False, "stdin": stdin}
+    if text:
+        kwargs.update(text=True, encoding="utf-8", errors="replace")
+    if capture:
+        kwargs.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+
+    if cwd is not None and not Path(cwd).is_dir():
+        raise ProcessError(argv, stderr=f"工作目录 {str(cwd)!r} 不存在")
     try:
-        proc = subprocess.run(
-            list(argv),
-            cwd=cwd,
-            env=_env(env),
-            capture_output=True,
-            text=True,
-            encoding=_ENCODING,
-            errors=_ERRORS,
-            check=False,
+        result = subprocess.run(exec_argv, **kwargs)
+    except FileNotFoundError as error:
+        raise ProcessError(argv, not_found=True) from error
+    except subprocess.TimeoutExpired as error:
+        raise ProcessError(
+            argv,
+            timed_out=True,
+            timeout=timeout,
+            stdout=_as_text(error.stdout),
+            stderr=_as_text(error.stderr),
+        ) from error
+
+    if result.returncode != 0 and result.returncode not in allow:
+        raise ProcessError(
+            argv,
+            return_code=result.returncode,
+            stdout=_as_text(result.stdout),
+            stderr=_as_text(result.stderr),
         )
-    except FileNotFoundError as exc:
-        raise ProcessError(argv, 127, str(exc)) from exc
-    if check and proc.returncode != 0:
-        raise ProcessError(argv, proc.returncode, proc.stderr or proc.stdout)
-    return proc
+    return result
 
 
-def run_bytes(argv: Sequence[str], *, cwd: Path | None = None) -> bytes:
-    """执行命令并捕获原始字节输出（下载二进制时使用）。"""
-    try:
-        proc = subprocess.run(list(argv), cwd=cwd, capture_output=True, check=False)
-    except FileNotFoundError as exc:
-        raise ProcessError(argv, 127, str(exc)) from exc
-    if proc.returncode != 0:
-        raise ProcessError(argv, proc.returncode, proc.stderr.decode(_ENCODING, errors=_ERRORS))
-    return proc.stdout
-
-
-def output(argv: Sequence[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None) -> str:
-    """执行命令并返回去除首尾空白的 stdout。"""
-    return run(argv, cwd=cwd, env=env).stdout.strip()
-
-
-def stream(argv: Sequence[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None) -> None:
-    """执行命令并把输出直通当前终端（编译、测试等长输出场景），非零退出码抛 ProcessError。"""
-    try:
-        proc = subprocess.run(list(argv), cwd=cwd, env=_env(env), check=False)
-    except FileNotFoundError as exc:
-        raise ProcessError(argv, 127, str(exc)) from exc
-    if proc.returncode != 0:
-        raise ProcessError(argv, proc.returncode, "失败详情见上方命令输出")
+def _as_text(value: bytes | str | None) -> str:
+    """把超时/失败现场的输出归一成 str"""
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return value
