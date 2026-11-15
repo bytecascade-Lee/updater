@@ -16,7 +16,7 @@ Common utilities for JRE build and dependency analysis scripts. \n
 
 import logging
 import sys
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 # 全局标志，防止重复配置
@@ -32,7 +32,7 @@ def _setup_logging():
     class UTCFormatter(logging.Formatter):
         def formatTime(self, record, datefmt=None):
             # record.created 是 UTC 时间戳
-            dt = datetime.fromtimestamp(record.created, tz=timezone.utc)
+            dt = datetime.fromtimestamp(record.created, tz=UTC)
             if datefmt:
                 return dt.strftime(datefmt)
             return dt.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3] + " UTC"

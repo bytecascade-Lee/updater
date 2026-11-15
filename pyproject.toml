@@ -1,7 +1,60 @@
 [project]
 name = "updater"
 version = "0.1.0-dev"
-description = "Add your description here"
+description = "updater 的构建与发布脚本"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = []
+
+# 仅开发期使用：入口脚本本身只依赖标准库，工具链由 uv 按需安装
+[dependency-groups]
+dev = [
+    "basedpyright>=1.40.2",
+    "ruff>=0.17.5",
+]
+
+[tool.ruff]
+include = ["scripts/**/*.py"]
+line-length = 120
+src = ["scripts"]
+# P2 收尾（chore/scripts-remove-legacy）会删除这些文件，届时一并移除本排除项：
+# 旧入口与新分层是两套实现，对即将被删除的代码提 lint 要求没有收益。
+extend-exclude = [
+    "scripts/release_local.py",
+    "scripts/release_ci.py",
+    "scripts/publish.py",
+    "scripts/download_ci_logs.py",
+    "scripts/generate_commit_message.py",
+    "scripts/common/builder.py",
+    "scripts/common/gh.py",
+    "scripts/common/git.py",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+# UP037 会删掉类内自引用注解的引号，这与 basedpyright 的建模不一致
+ignore = ["UP037"]
+
+[tool.ruff.lint.isort]
+# scripts/ 下的顶层包：build(包) 与 build.py(入口) 同名共存，入口以 __main__ 方式运行
+known-first-party = ["build", "cli", "common", "release", "tool"]
+
+[tool.basedpyright]
+include = ["scripts"]
+extraPaths = ["scripts"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.14"
+typeCheckingMode = "basic"
+reportMissingTypeStubs = false
+# 同上：这些旧入口与旧模块将在 P2 收尾时删除，不对其做类型检查
+exclude = [
+    "scripts/release_local.py",
+    "scripts/release_ci.py",
+    "scripts/publish.py",
+    "scripts/download_ci_logs.py",
+    "scripts/generate_commit_message.py",
+    "scripts/common/builder.py",
+    "scripts/common/gh.py",
+    "scripts/common/git.py",
+]

@@ -6,7 +6,6 @@
 """
 
 import re
-from typing import Optional, Tuple
 
 # 语义化版本正则：主版本.次版本.补丁版本(-预发布标识)?(+构建元数据)?
 # 预发布标识允许：字母、数字、连字符、点
@@ -20,32 +19,30 @@ VERSION_PATTERN = re.compile(
 # 预发布等级：值越大越接近正式版
 # alpha < beta < rc < stable(无预发布标识) < draft
 # draft 是特殊等级，专门服务于 Github Actions 上面的快速测试
-PRERELEASE_LEVELS = {
-    "alpha": 0,
-    "beta": 1,
-    "rc": 2,
-    "stable": 3,
-    "draft": 99
-}
+PRERELEASE_LEVELS = {"alpha": 0, "beta": 1, "rc": 2, "stable": 3, "draft": 99}
 
 
 class VersionError(Exception):
     """版本号相关错误的基类"""
+
     pass
 
 
 class InvalidVersionError(VersionError):
     """版本号格式非法"""
+
     pass
 
 
 class PrereleaseDisallowedError(VersionError):
     """预发布版本不被允许（strict模式）"""
+
     pass
 
 
 class VersionNotFoundError(VersionError):
     """版本号不存在"""
+
     pass
 
 
@@ -83,7 +80,7 @@ def prerelease_level(version: str) -> int:
     return PRERELEASE_LEVELS["alpha"]
 
 
-def validate(version: str, min_level: Optional[str] = None) -> str:
+def validate(version: str, min_level: str | None = None) -> str:
     """
     校验版本号格式，返回规范化后的版本号。
 
@@ -105,26 +102,20 @@ def validate(version: str, min_level: Optional[str] = None) -> str:
 
     match = VERSION_PATTERN.fullmatch(cleaned)
     if not match:
-        raise InvalidVersionError(
-            f"非法版本号: {version!r}，"
-            f"应符合语义化版本规范，例如 0.1.0 或 0.1.0-rc.1"
-        )
+        raise InvalidVersionError(f"非法版本号: {version!r}，应符合语义化版本规范，例如 0.1.0 或 0.1.0-rc.1")
 
     if min_level is not None:
         if min_level not in PRERELEASE_LEVELS:
-            raise ValueError(
-                f"min_level 必须是 {sorted(PRERELEASE_LEVELS)} 之一，得到 {min_level!r}"
-            )
+            raise ValueError(f"min_level 必须是 {sorted(PRERELEASE_LEVELS)} 之一，得到 {min_level!r}")
         if prerelease_level(cleaned) < PRERELEASE_LEVELS[min_level]:
             raise PrereleaseDisallowedError(
-                f"版本号 {version!r} 低于允许的预发布等级 {min_level!r} "
-                f"(等级序: alpha < beta < rc < stable < draft)"
+                f"版本号 {version!r} 低于允许的预发布等级 {min_level!r} (等级序: alpha < beta < rc < stable < draft)"
             )
 
     return cleaned
 
 
-def parse(version: str) -> Tuple[int, int, int, Optional[str], Optional[str]]:
+def parse(version: str) -> tuple[int, int, int, str | None, str | None]:
     """
     解析版本号为结构化数据
 

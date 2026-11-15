@@ -40,3 +40,8 @@ Desktop.ini
 
 # Release files
 /release/
+
+# Python venv & tool caches
+.venv/
+.ruff_cache/
+.basedpyright/

@@ -45,3 +45,6 @@ Makefile text eol=lf
 *.ico binary
 *.svg text
 *.webp binary
+
+# Go source files use LF in the working tree (gofmt -l flags CRLF)
+*.go text eol=lf
