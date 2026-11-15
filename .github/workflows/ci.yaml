@@ -1,0 +1,56 @@
+name: CI
+
+# 日常质量门：静态检查 + 测试。发布流水线（release.yaml）只在 tag 上跑，
+# 这里的职责是让问题在合入前暴露，而不是等到发版。
+on:
+    push:
+        branches:
+            - develop
+            - master
+    pull_request:
+
+permissions:
+    contents: read
+
+env:
+    PYTHONIOENCODING: utf-8
+
+jobs:
+    check:
+        name: Static checks
+        runs-on: windows-latest
+        steps:
+            -   name: Checkout
+                uses: actions/checkout@v4
+
+            -   name: Setup uv
+                uses: astral-sh/setup-uv@v5
+
+            -   name: Setup Go
+                uses: actions/setup-go@v5
+                with:
+                    go-version-file: go.mod
+
+            # go vet / gofmt / ruff check / ruff format --check / basedpyright
+            # 外加三条契约核对（配置版本、更新清单样例、JSON 合法性）
+            -   name: Run checks
+                run: uv run python scripts/check.py
+
+    test:
+        name: Go tests
+        runs-on: windows-latest
+        steps:
+            -   name: Checkout
+                uses: actions/checkout@v4
+
+            -   name: Setup uv
+                uses: astral-sh/setup-uv@v5
+
+            -   name: Setup Go
+                uses: actions/setup-go@v5
+                with:
+                    go-version-file: go.mod
+
+            # --no-dev：测试不需要 ruff / basedpyright
+            -   name: Run tests
+                run: uv run --no-dev python scripts/test.py

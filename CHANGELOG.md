@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file.
 - 新增 `scripts/check.py` 的三条契约核对：Go `SupportedConfigVersion` 与 Python `CONFIG_SCHEMA_VERSION` 一致、`latest-example.json` 与目标矩阵一致、Schema 与样例 JSON 合法
 - 新增 `common/entity/manifest.py` 的 `Manifest.from_dict`，check 与生产共用同一套清单断言
 - pyproject 增加 ruff / basedpyright 配置与 dev 依赖；`.gitattributes` 为 `*.go` 固定 `eol=lf`（`core.autocrlf=true` 下 git 会把 Go 文件检出成 CRLF，导致 `gofmt -l` 全量标脏）
+- 新增 `.github/workflows/ci.yaml`：push（develop / master）与 PR 上跑 `check.py` + `test.py`；`release.yaml` 增加 check job，build 依赖 `[validate, check]`（`.github/workflows/`）
 
 ### Changed
 

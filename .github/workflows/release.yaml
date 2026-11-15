@@ -42,9 +42,28 @@ jobs:
                     INPUT_VERSION: ${{ inputs.version }}
                 run: uv run --no-dev python scripts/release.py validate
 
+    check:
+        name: Static checks
+        runs-on: windows-latest
+        steps:
+            -   name: Checkout
+                uses: actions/checkout@v4
+
+            -   name: Setup uv
+                uses: astral-sh/setup-uv@v5
+
+            -   name: Setup Go
+                uses: actions/setup-go@v5
+                with:
+                    go-version-file: go.mod
+
+            # 发布前再跑一遍：tag 可能是从任意提交打的，不能假设 CI 门禁已经覆盖
+            -   name: Run checks
+                run: uv run python scripts/check.py
+
     build:
         name: Build ${{ matrix.target }}
-        needs: validate
+        needs: [validate, check]
         runs-on: windows-latest
         strategy:
             # 一个架构失败不影响另一个：先看全貌再决定是否重跑
