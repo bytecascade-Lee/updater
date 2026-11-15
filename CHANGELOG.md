@@ -4,6 +4,35 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## Unreleased
+
+### Breaking Changes
+
+- **配置只认 version 3**：版本门由「1 / 2 / 3」收口为单一常量 `SupportedConfigVersion`（值为 3），v1（`wait.pid` + `runtime.logFile`）与 v2（扁平 `runtime.log.consoleLevel` / `fileLevel`）配置不再被接受；报错区分「过新」（升级更新器）与「过旧」（升级生成配置的一方），两者处置动作相反（`internal/config/loader.go`、`internal/config/schema.go`）
+- **配置改为严格解析**：`Load` 改用 `json.Decoder` + `DisallowUnknownFields`，出现更新器不认识的键（含键名拼错与已删除的旧字段）直接报错，不再静默忽略（`internal/config/loader.go`）
+- **非法取值不再降级为告警**：`wait.pids` 中的非正整数由「记告警后忽略」改为报错（避免等待阶段被静默跳过、在文件仍被占用时开始替换）；无法识别的日志级别名称由「回退 info」改为报错；`rollback.maxAttempts` 显式 0 报错（`internal/config/loader.go`）
+- `version` 必须是 JSON 整数，`"3"` 这类整数字符串不再被接受（删除 `FlexibleInt`）（`internal/config/schema.go`）
+
+### Changed
+
+- 默认值改为解析期一次性填充：`Load` 增加第二遍解码，用 `optionalFields` 影子结构区分「字段省略」与「显式零值」，填好后丢弃；新增 `DefaultWaitTimeout` / `DefaultWaitInterval` / `DefaultMaxAttempts` 常量与 `intOr` / `boolOr` 辅助（`internal/config/loader.go`）
+- `Wait.Timeout`、`Wait.Interval`、`Update.CleanBeforeCopy`、`Lifecycle.CaptureToFile`、`Rollback.MaxAttempts` 由 `*int` / `*bool` 改为值类型，运行期不再判空解引用（`internal/config/schema.go`、`internal/runner/orchestrator.go`、`internal/runner/update.go`、`internal/runner/rollback.go`、`internal/runner/launch.go`）
+- 删除 `Lifecycle.CaptureFormatOrDefault` / `CaptureToFileEnabled` 两个运行期兜底访问器，launch 阶段直接读字段（`internal/config/schema.go`、`internal/runner/launch.go`）
+- 版本门前移至严格解析之前：先读 `version` 再做未知字段校验，旧版配置报「配置过旧」而不是「未知字段 logFile」（`internal/config/loader.go`）
+- `rollback.maxAttempts` 的「nil 或 <= 0 回退 1」改为由 `Validate` 保证 `>= 1`，`ExecuteRollback` 直接取用（`internal/runner/rollback.go`）
+- `backup.location` 位于 `target` 内的放行提示由 `Config.Warnings` 移至 `runner.Preflight`，仅在 `--check` 输出（`internal/config/loader.go`、`internal/runner/preflight.go`）
+- `Config` 显式声明 `$schema` 字段，使编辑器关联指令不被严格模式判为未知字段（`internal/config/schema.go`）
+- `config.schema.json` 单版化：只描述 version 3，`version` 改为 `const: 3`，删除 `runtime.logFile`、`runtime.log.consoleLevel` / `fileLevel`、`wait.pid`，补 `$schema` 属性；日志级别与 PID 的非法值改为「报错」表述，`rollback.maxAttempts` 补 `minimum: 1`（`config.schema.json`）
+- `example.json` 的 `launch.execution.mode` 显式写为 `direct`，与默认值一致（`example.json`）
+- README 补充配置版本与严格解析说明（`README.md`、`README-en-US.md`）
+- 重写配置测试：新增 `TestConfigVersionGate`、`TestWaitPIDs`、`TestDefaultsResolution`、`TestRejectUnknownFields`、`TestLegacyConfigReportsVersionFirst`、`TestPreflightBackupLocationInsideTarget`，删除 v1/v2 兼容矩阵与跨版本取值用例（`internal/config/loader_test.go`、`internal/runner/preflight_test.go`）
+
+### Removed
+
+- 移除配置兼容层：`FlexibleInt`、`Runtime.LogFile`、`Log.ConsoleLevel` / `Log.FileLevel`、`Wait.PID`、`Config.Warnings`，以及 `normalize()` / `normalizeLog()` 与 `logFieldCandidate` / `logFieldPair` / `adoptLogField` 候选链（`internal/config/`）
+
+---
+
 ## 0.3.0
 
 ### Breaking Changes

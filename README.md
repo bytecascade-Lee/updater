@@ -26,6 +26,8 @@ wait  →  update  →  launch  →  （失败时 rollback）
 - **参考样例**：[`example.json`](./example.json) —— 完整字段的示例配置
 - **JSON Schema**：[`config.schema.json`](./config.schema.json) —— 字段定义与校验规则；关联编辑器后编写配置可获得字段提示与校验，关联方式见下文
 
+配置的结构版本固定为 `version: 3`，且只接受这一版：旧版（1 / 2）的 `runtime.logFile`、`wait.pid` 等字段已被移除。解析是严格的——未知字段（含键名拼错）、其他版本号、非正整数 PID、无法识别的日志级别都会直接报错退出，不会被静默忽略。
+
 ### 在编辑器中关联 Schema
 
 三种编辑器任选其一。若不想做任何编辑器配置，也可以直接在配置 JSON 顶部内联 `"$schema": "./config.schema.json"`，支持 JSON Schema 的编辑器会自动识别（根目录 `example.json` 已内置该引用）。

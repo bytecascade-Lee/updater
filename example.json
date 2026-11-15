@@ -34,7 +34,7 @@
     },
     "launch": {
         "execution": {
-            "mode": "",
+            "mode": "direct",
             "path": "",
             "interpreter": []
         },

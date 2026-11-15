@@ -27,6 +27,8 @@ wait  →  update  →  launch  →  (rollback on failure)
 - **Example**: [`example.json`](./example.json) — a sample configuration with the full field set
 - **JSON Schema**: [`config.schema.json`](./config.schema.json) — field definitions and validation rules. See below to associate the schema with your editor for hints and validation while authoring
 
+The config structure version is fixed at `version: 3`, and only that version is accepted: legacy (1 / 2) fields such as `runtime.logFile` and `wait.pid` are gone. Parsing is strict — unknown fields (including typos), other version numbers, non-positive PIDs and unrecognized log levels all fail fast instead of being silently ignored.
+
 ### Associating the Schema in an Editor
 
 Pick any one of the editors below. If you'd rather not configure an editor, simply inline `"$schema": "./config.schema.json"` at the top of your config JSON — editors with JSON Schema support pick it up automatically (the root `example.json` already carries this reference).

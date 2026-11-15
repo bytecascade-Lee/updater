@@ -1,17 +1,18 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "updater 配置文件 (config.json)",
-  "description": "更新器 JSON 配置的编写辅助 Schema（draft-07）。字段、必填、默认值与绝对路径约束均对齐 internal/config/loader.go 的 applyDefaults()/normalize()/normalizeLog()/Validate() 实现；interpreted 模式对 interpreter 的约束对齐 runner 启动逻辑。version 1 / 2 / 3 共用本文件，三版是彼此独立的结构形态：1 = wait.pid + runtime.logFile；2 = wait.pids + runtime.logFile + 扁平 runtime.log.consoleLevel / fileLevel；3 = wait.pids + runtime.log.file + runtime.log.level.*。loader 按 version 做互斥强校验与跨版本兜底取值（v2 出现 wait.pid、v1 出现非空 wait.pids 都会报错；每个版本优先取自己的原生日志字段，另一形态兜底并记一条告警）；发布清单 latest-*.json 的 schemaVersion 与配置 version 同义，表示当前更新器最高支持的配置版本。提示：本 Schema 采用严格模式（additionalProperties: false），未列出的键会被标红，以捕获拼写错误。编辑器关联方式：VS Code 在 settings.json 配置 json.schemas 的 fileMatch 指向本文件，或在配置 JSON 顶部内联 \"$schema\"（loader 解析时忽略未知键，不影响运行）。",
+  "description": "更新器 JSON 配置的编写辅助 Schema（draft-07），只描述当前唯一受支持的配置结构版本 3。字段、必填、默认值与约束均对齐 internal/config/loader.go 的实现；发布清单 latest-*.json 的 schemaVersion 与配置 version 同义。loader 为严格模式：未知字段（含已删除的 version 1 / 2 字段 runtime.logFile、runtime.log.consoleLevel / fileLevel、wait.pid）、非 3 的版本号、非正整数 PID、无法识别的日志级别名称都会直接报错退出，不再告警回退。提示：本 Schema 采用严格模式（additionalProperties: false），未列出的键会被标红，与 loader 的未知字段拒绝一致。编辑器关联方式：VS Code 在 settings.json 配置 json.schemas 的 fileMatch 指向本文件，或在配置 JSON 顶部内联 \"$schema\"。",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "update", "launch"],
   "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "编辑器关联指令（如 \"./config.schema.json\"）。更新器不读其取值，仅为让编辑器识别本 Schema；loader 显式认可该键，不会判为未知字段。"
+    },
     "version": {
-      "description": "配置文件版本。1（旧产家：wait.pid + runtime.logFile）或 2（wait.pids + runtime.logFile 与扁平级别）或 3（推荐：wait.pids + runtime.log.file 与 runtime.log.level.*）。可写整数或整数字符串（如 1 / \"1\" / 3 / \"3\"）；大于 3 需升级更新器，其他值非法。必填。",
-      "anyOf": [
-        { "type": "integer", "enum": [1, 2, 3] },
-        { "type": "string", "pattern": "^\\s*\\+?0*[123]\\s*$" }
-      ]
+      "const": 3,
+      "description": "配置结构版本，固定为 3，且必须是 JSON 整数（\"3\" 这类字符串不再被接受）。更新器只认这一版：更大的值报“更新器过旧”，更小的值报“配置过旧、需升级生成配置的程序”，两者都直接退出。必填。"
     },
     "runtime": {
       "type": "object",
@@ -23,41 +24,29 @@
           "default": false,
           "description": "无界面模式：true 时不显示进度 UI。"
         },
-        "logFile": {
-          "$ref": "#/definitions/emptyOrWindowsAbsolutePath",
-          "description": "已弃用：config version 1 / 2 原生的日志文件路径（version 3 起改为 runtime.log.file）。空串（或省略）表示不写日志，非空必须是 Windows 绝对路径。loader 仍接受它：v1/v2 优先取它，v3 仅在 runtime.log.file 为空时兜底取它并记一条告警。"
-        },
         "log": {
           "type": "object",
           "additionalProperties": false,
-          "description": "日志的落盘与分级。可整体省略（不写日志文件，两路级别均为 info）。file 与 level.* 是 config version 3 的原生字段；consoleLevel / fileLevel 是 version 2 的扁平旧字段，仅在对应 level.* 为空时被兜底采用。",
+          "description": "日志的落盘与分级。可整体省略（不写日志文件，两路级别均为 info）。",
           "properties": {
             "file": {
               "$ref": "#/definitions/emptyOrWindowsAbsolutePath",
-              "description": "更新器自身日志文件路径（config version 3 原生字段）；空串（或省略）表示不写日志，非空必须是 Windows 绝对路径。v1/v2 配置里的这个键会被兜底采用（旧更新器不认识它，会忽略并回退到 runtime.logFile），故过渡期可双写 runtime.logFile 与 runtime.log.file。"
+              "description": "更新器自身日志文件路径；空串（或省略）表示不写日志，非空必须是 Windows 绝对路径。"
             },
             "level": {
               "type": "object",
               "additionalProperties": false,
-              "description": "两路输出的最低级别（config version 3 原生字段）。可整体省略（两路均为 info）。headless=true 时控制台一路不存在，其级别无实际作用；log.file 为空时文件一路不存在，其级别无实际作用。",
+              "description": "两路输出的最低级别。可整体省略（两路均为 info）。headless=true 时控制台一路不存在，其级别无实际作用；log.file 为空时文件一路不存在，其级别无实际作用。",
               "properties": {
                 "console": {
                   "$ref": "#/definitions/logLevelName",
-                  "description": "控制台一路的最低级别。省略 / 空串 → info；无法识别的名称 → 记一条运行期告警后回退 info（不阻断更新）。级别名大小写不敏感由 loader 归一化，本 Schema 只列小写形式。"
+                  "description": "控制台一路的最低级别。省略 / 空串 → info；无法识别的名称直接报错（不再回退 info）。级别名大小写不敏感，loader 统一转小写，本 Schema 只列小写形式。"
                 },
                 "file": {
                   "$ref": "#/definitions/logLevelName",
-                  "description": "日志文件一路的最低级别。省略 / 空串 → info；无法识别的名称 → 记一条运行期告警后回退 info（不阻断更新）。注意：launch.lifecycle 捕获子进程输出且 captureToFile=true、captureFormat=\"log\" 时，捕获内容**忽略此级别**强制落盘。"
+                  "description": "日志文件一路的最低级别。省略 / 空串 → info；无法识别的名称直接报错。注意：launch.lifecycle 捕获子进程输出且 captureToFile=true、captureFormat=\"log\" 时，捕获内容**忽略此级别**强制落盘。"
                 }
               }
-            },
-            "consoleLevel": {
-              "$ref": "#/definitions/logLevelName",
-              "description": "已弃用：config version 2 的扁平控制台级别（version 3 起改为 runtime.log.level.console）。v1/v2 优先取它，v3 仅在 runtime.log.level.console 为空时兜底取它并记一条告警。"
-            },
-            "fileLevel": {
-              "$ref": "#/definitions/logLevelName",
-              "description": "已弃用：config version 2 的扁平文件级别（version 3 起改为 runtime.log.level.file）。v1/v2 优先取它，v3 仅在 runtime.log.level.file 为空时兜底取它并记一条告警。"
             }
           }
         }
@@ -66,21 +55,17 @@
     "wait": {
       "type": "object",
       "additionalProperties": false,
-      "description": "等待旧进程退出的策略。可整体省略。loader 按配置 version 决定使用哪个字段并做互斥校验：version 1 用 pid，version 2 / 3 用 pids，两版字段不可混用（本 Schema 为编写辅助，同时列出两者，实际以 loader 校验为准）。",
+      "description": "等待旧进程退出的策略。可整体省略。",
       "properties": {
-        "pid": {
-          "type": "integer",
-          "description": "已弃用，仅 version 1 使用：等待退出的旧进程 PID；0、-1 或省略表示跳过等待阶段。version 2 / 3 配置中出现此字段会校验报错（请改用 pids）。"
-        },
         "pids": {
           "type": "array",
           "items": { "type": "integer", "minimum": 1 },
-          "description": "version 2 / 3 的正式字段：等待退出的旧进程 PID 列表，等其中所有进程都退出后才继续。省略或空数组表示跳过等待阶段；给出元素则应全部为正整数——非正整数元素运行时不会被拒绝，而是记录告警后在内部忽略（全部非法等价于空数组），避免产家配置瑕疵导致无法更新。"
+          "description": "等待退出的旧进程 PID 列表，等其中所有进程都退出后才继续。省略或空数组表示跳过等待阶段；元素必须为正整数，出现 0 或负数直接报错（容忍非法 PID 只会让等待阶段被静默跳过）。"
         },
         "timeout": {
           "type": ["integer", "null"],
           "default": 5000,
-          "description": "等待超时（毫秒）；null 等价省略，默认 5000。"
+          "description": "等待超时（毫秒）；省略或 null → 默认 5000。显式 0 表示不等待即判定超时。"
         },
         "forceKill": {
           "type": "boolean",
@@ -90,7 +75,7 @@
         "interval": {
           "type": ["integer", "null"],
           "default": 250,
-          "description": "轮询间隔（毫秒）；null 等价省略，默认 250。"
+          "description": "轮询间隔（毫秒）；省略或 null → 默认 250。"
         }
       }
     },
@@ -116,7 +101,7 @@
         "cleanBeforeCopy": {
           "type": ["boolean", "null"],
           "default": true,
-          "description": "复制前是否清空目标目录；null 等价省略，默认 true。"
+          "description": "复制前是否清空目标目录；省略或 null → 默认 true。显式 false 表示不清理，直接覆盖。"
         },
         "backup": {
           "type": "object",
@@ -161,7 +146,7 @@
               "type": "string",
               "enum": ["direct", "interpreted"],
               "default": "direct",
-              "description": "启动方式：\"direct\" 直接执行 path，此时 interpreter 被忽略；\"interpreted\" 用 interpreter + path 组合启动。省略时默认 direct。"
+              "description": "启动方式：\"direct\" 直接执行 path，此时 interpreter 被忽略；\"interpreted\" 用 interpreter + path 组合启动。省略 → direct。"
             },
             "path": {
               "$ref": "#/definitions/windowsAbsolutePath",
@@ -222,12 +207,12 @@
               "type": "string",
               "enum": ["log", "raw"],
               "default": "log",
-              "description": "捕获输出的形态（仅 captureOutput=true 时生效）：\"log\"=经 logrus 格式化，带时间戳与级别，与更新器自身日志同形；\"raw\"=原样透传子进程字节，不嵌套任何日志信息（不换行、不加前缀）。省略时默认 log。"
+              "description": "捕获输出的形态（仅 captureOutput=true 时生效）：\"log\"=经 logrus 格式化，带时间戳与级别，与更新器自身日志同形；\"raw\"=原样透传子进程字节，不嵌套任何日志信息（不换行、不加前缀）。省略 → log。"
             },
             "captureToFile": {
               "type": ["boolean", "null"],
               "default": true,
-              "description": "捕获输出是否写入日志文件（仅 captureOutput=true 时生效）：null 等价省略，默认 true。false 时捕获内容只上控制台；true 时也写入日志文件，且 captureFormat=\"log\" 时**忽略 log.level.file 阈值**，保证捕获内容全部落盘（raw 形态本就与级别无关，字节原样写入）。"
+              "description": "捕获输出是否写入日志文件（仅 captureOutput=true 时生效）：省略或 null → 默认 true；显式 false 时捕获内容只上控制台。true 时也写入日志文件，且 captureFormat=\"log\" 时**忽略 log.level.file 阈值**，保证捕获内容全部落盘（raw 形态本就与级别无关，字节原样写入）。"
             }
           }
         }
@@ -249,8 +234,9 @@
         },
         "maxAttempts": {
           "type": ["integer", "null"],
+          "minimum": 1,
           "default": 1,
-          "description": "失败重试次数；null 等价省略，默认 1。"
+          "description": "回滚时启动 fallbackExecutable 的尝试次数；省略或 null → 默认 1。显式 0 会被判为非法（0 次尝试等于回滚必然失败）。"
         }
       }
     }
@@ -271,7 +257,7 @@
     },
     "logLevelName": {
       "type": "string",
-      "description": "日志级别名，取值对齐 logrus.ParseLevel：panic / fatal / error / warn / warning / info / debug / trace；空串表示走默认（info）。loader 对级别名大小写不敏感（统一转小写后匹配），本定义只列小写形式 —— 写成大写运行期照样接受，仅编辑器会标红，属刻意从严。",
+      "description": "日志级别名，取值对齐 logrus.ParseLevel：panic / fatal / error / warn / warning / info / debug / trace；空串表示走默认（info），无法识别的名称 loader 直接报错。loader 对级别名大小写不敏感（统一转小写后匹配），本定义只列小写形式 —— 写成大写运行期照样接受，仅编辑器会标红，属刻意从严。",
       "anyOf": [
         { "const": "" },
         { "enum": ["panic", "fatal", "error", "warn", "warning", "info", "debug", "trace"] }
