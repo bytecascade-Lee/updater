@@ -74,6 +74,17 @@ def latest_tag(cwd: Path | None = None) -> str | None:
     return found[0] if found else None
 
 
+def ls_remote(url: str, ref: str, cwd: Path | None = None) -> str | None:
+    """查询远端 ref 的 hash；ref 不存在或无法连接时返回 None。
+
+    供轮询使用：不抛异常，调用方按"还没同步到"处理。
+    """
+    proc = _process.run(["git", "ls-remote", url, ref], cwd=cwd, check=False)
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.strip() or None
+
+
 def build_info(cwd: Path | None = None) -> str:
     """构建信息字符串：``<branch>.<提交数>.<短哈希>``，分支名中的 ``/`` 换成 ``-``。"""
     name = branch(cwd).replace("/", "-")
