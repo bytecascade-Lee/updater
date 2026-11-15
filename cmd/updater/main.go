@@ -93,13 +93,9 @@ func main() {
 	if closer != nil {
 		defer closer.Close()
 	}
-	// 配置加载期（logger 初始化前）产生的非致命告警，待日志就绪后输出
-	for _, warn := range cfg.Warnings {
-		logger.Warnf("config warning: %s", warn)
-	}
 	logger.Infof(
 		"config loaded: version=%d target=%s consoleLevel=%s fileLevel=%s",
-		int(cfg.Version), cfg.Update.Target, cfg.Runtime.Log.Level.Console, cfg.Runtime.Log.Level.File,
+		cfg.Version, cfg.Update.Target, cfg.Runtime.Log.Level.Console, cfg.Runtime.Log.Level.File,
 	)
 
 	exitCode = runner.Run(cfg, prog)
@@ -129,10 +125,7 @@ func runCheck(configPath string) int {
 	}
 
 	report := runner.Preflight(cfg)
-	// 配置归一化告警（如被忽略的非法 pids）与环境预检告警统一输出，均为非致命
-	for _, w := range cfg.Warnings {
-		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
-	}
+	// 环境预检告警：运行可继续但应知情的事项
 	for _, w := range report.Warnings {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
 	}
@@ -143,8 +136,8 @@ func runCheck(configPath string) int {
 		fmt.Fprintln(os.Stderr, "check failed: preflight reported errors that would fail a real run")
 		return 1
 	}
-	totalWarnings := len(cfg.Warnings) + len(report.Warnings)
-	fmt.Printf("check: config OK (version %d), source=%s target=%s\n", int(cfg.Version), cfg.Update.Source, cfg.Update.Target)
+	totalWarnings := len(report.Warnings)
+	fmt.Printf("check: config OK (version %d), source=%s target=%s\n", cfg.Version, cfg.Update.Source, cfg.Update.Target)
 	if totalWarnings > 0 {
 		fmt.Printf("check: %d non-fatal warning(s) reported above\n", totalWarnings)
 	}

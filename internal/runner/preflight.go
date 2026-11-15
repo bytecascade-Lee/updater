@@ -46,6 +46,15 @@ func Preflight(cfg *config.Config) PreflightResult {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("updater executable %q is inside target %q: it will be skipped during update", self, cfg.Update.Target))
 	}
 
+	// backup.location 位于 target 内部：config 层已要求它同时落在某个 backup.exclude 与
+	// update.preserve 条目之下才放行，此处只提示该放行结论，便于排查备份/清理行为。
+	if loc := cfg.Update.Backup.Location; loc != "" && winutil.IsPathInside(loc, cfg.Update.Target) {
+		res.Warnings = append(res.Warnings, fmt.Sprintf(
+			"update.backup.location %q is inside update.target %q: allowed because it is under both update.backup.exclude and update.preserve",
+			loc, cfg.Update.Target,
+		))
+	}
+
 	return res
 }
 

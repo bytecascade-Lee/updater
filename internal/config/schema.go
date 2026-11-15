@@ -1,93 +1,53 @@
 // Package config 定义更新器 JSON 配置的结构与校验。
 package config
 
-import (
-	"encoding/json"
-	"fmt"
-	"strconv"
-	"strings"
-)
+// SupportedConfigVersion 是更新器唯一接受的配置结构版本。
+//
+// 它与其 minor 强绑定（0.3.x ↔ version 3）：配置结构不变就不发新的 minor，因此
+// 更新器只需认识这一版，不再为历史版本保留解析分支或兜底字段。读到别的版本号一律
+// 报错并区分方向——过新说明更新器自己落后，过旧说明写配置的一方落后，两者的处置
+// 动作完全相反。
+const SupportedConfigVersion = 3
 
 // Config 顶层配置结构。
 type Config struct {
-	Version  FlexibleInt `json:"version"`
-	Runtime  Runtime     `json:"runtime"`
-	Wait     Wait        `json:"wait"`
-	Update   Update      `json:"update"`
-	Launch   Launch      `json:"launch"`
-	Rollback Rollback    `json:"rollback"`
-
-	// Warnings Load 归一化期间产生的非致命告警（如 v2 中非法的 pids 元素被忽略），
-	// 由调用方在日志初始化完成后输出。不参与 JSON 序列化。
-	Warnings []string `json:"-"`
-}
-
-// FlexibleInt 兼容 JSON 整数与整数数字字符串（如 "version": "1"）。
-type FlexibleInt int
-
-// UnmarshalJSON 实现宽松整数解析。
-func (f *FlexibleInt) UnmarshalJSON(data []byte) error {
-	var n int
-	if err := json.Unmarshal(data, &n); err == nil {
-		*f = FlexibleInt(n)
-		return nil
-	}
-	var s string
-	if err := json.Unmarshal(data, &s); err == nil {
-		n, err := strconv.Atoi(strings.TrimSpace(s))
-		if err != nil {
-			return fmt.Errorf("invalid integer string %q", s)
-		}
-		*f = FlexibleInt(n)
-		return nil
-	}
-	return fmt.Errorf("invalid integer value: %s", data)
+	Version  int      `json:"version"`
+	Runtime  Runtime  `json:"runtime"`
+	Wait     Wait     `json:"wait"`
+	Update   Update   `json:"update"`
+	Launch   Launch   `json:"launch"`
+	Rollback Rollback `json:"rollback"`
 }
 
 // Runtime 更新器进程自身的 UI 与日志行为。
 type Runtime struct {
 	Headless bool `json:"headless"`
 	Log      Log  `json:"log"`
-
-	// LogFile 日志文件路径，config version 1 / 2 的原生字段。
-	// config version 3 起改为 [`Log.File`]（`runtime.log.file`）；本字段仍被接受作为
-	// 兜底（v1/v2 优先取它，v3 仅在 Log.File 为空时取它），归一化后一律清空。
-	// 取值次序与告警规则见 loader.normalizeLog。
-	LogFile string `json:"logFile"`
 }
 
-// Log 日志的落盘与分级控制，config version 3 的原生形态。
+// Log 日志的落盘与分级控制。
 type Log struct {
 	// File 日志文件路径；空串（或省略）表示不写日志文件，非空必须是 Windows 绝对路径。
 	File string `json:"file"`
 	// Level 两路输出各自的最低级别。
 	Level LogLevel `json:"level"`
-
-	// ConsoleLevel / FileLevel 两路的最低级别，config version 2 的扁平形态。
-	// config version 3 起改为 [`LogLevel`]（`runtime.log.level.*`）；本字段仍被接受
-	// 作为兜底，归一化后一律清空。取值次序与告警规则见 loader.normalizeLog。
-	ConsoleLevel string `json:"consoleLevel"`
-	FileLevel    string `json:"fileLevel"`
 }
 
 // LogLevel 控制台与日志文件各自的最低级别。
 //
 // 级别名取 logrus 的级别名（panic / fatal / error / warn / warning / info / debug / trace）。
-// 省略、空串或无法识别的名称由 loader 归一化为默认级别并记一条告警，不视为配置错误。
+// 省略或空串在解析期填为默认级别；无法识别的名称在 Validate 中直接报错——级别写成
+// 什么样是产家的确定意图，静默回退只会把笔误藏起来。
 type LogLevel struct {
-	Console string `json:"console"` // 控制台最低级别；空/非法 → DefaultConsoleLevel
-	File    string `json:"file"`    // 日志文件最低级别；空/非法 → DefaultFileLevel
+	Console string `json:"console"` // 控制台最低级别；省略 → DefaultConsoleLevel
+	File    string `json:"file"`    // 日志文件最低级别；省略 → DefaultFileLevel
 }
 
 // Wait 等待旧进程退出的策略。
 type Wait struct {
-	// PID 旧版单进程字段，仅 config version 1 使用（已弃用）。
-	// 为 nil、0 或 -1 时跳过等待阶段；version 2 配置中出现此字段将校验报错。
-	PID *int `json:"pid"`
-	// PIDs 等待退出的旧进程 PID 列表，config version 2 的正式字段：
-	// 等待其中所有进程都退出后才继续；省略或空数组表示跳过等待阶段。
-	// 非正整数元素不会被整体拒绝，而是记入 Warnings 后内部忽略。
-	// version 1 配置中出现非空列表将校验报错。
+	// PIDs 等待退出的旧进程 PID 列表：等其中所有进程都退出后才继续；
+	// 省略或空数组表示跳过等待阶段。元素必须为正整数，否则直接报错——
+	// 容忍非法 PID 只会让等待阶段被静默跳过，从而在文件仍被占用时开始替换。
 	PIDs      []int `json:"pids"`
 	Timeout   *int  `json:"timeout"`   // 默认 5000 ms
 	ForceKill bool  `json:"forceKill"` // 超时后是否强制终止

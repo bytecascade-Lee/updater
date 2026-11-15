@@ -89,3 +89,35 @@ func TestPreflightLogFileWarnings(t *testing.T) {
 		t.Fatalf("want warning about runtime.log.file inside target, got %v", res.Warnings)
 	}
 }
+
+// TestPreflightBackupLocationInsideTarget 备份落点位于 target 内部时，config 层已强制
+// 要求它同时落在 backup.exclude 与 update.preserve 之下；预检需把这一放行结论提示出来。
+func TestPreflightBackupLocationInsideTarget(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	tgt := filepath.Join(dir, "app")
+	exe := filepath.Join(dir, "app.exe")
+	for _, d := range []string{src, tgt} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(exe, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		Update: config.Update{
+			Source: src,
+			Target: tgt,
+			Backup: config.Backup{Enabled: true, Location: filepath.Join(tgt, "temp", "backup")},
+		},
+		Launch: config.Launch{Execution: config.Execution{Path: exe}},
+	}
+	res := Preflight(cfg)
+	if len(res.Errors) != 0 {
+		t.Fatalf("unexpected errors: %v", res.Errors)
+	}
+	if len(res.Warnings) == 0 || !strings.Contains(res.Warnings[0], "update.backup.location") {
+		t.Fatalf("want warning about backup location inside target, got %v", res.Warnings)
+	}
+}
