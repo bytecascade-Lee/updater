@@ -11,6 +11,9 @@ const SupportedConfigVersion = 3
 
 // Config 顶层配置结构。
 type Config struct {
+	// Schema 编辑器关联指令（如 "$schema": "./config.schema.json"），更新器不读其取值。
+	// 显式声明为字段，使 Load 的严格模式不会把它当成未知字段。
+	Schema   string   `json:"$schema"`
 	Version  int      `json:"version"`
 	Runtime  Runtime  `json:"runtime"`
 	Wait     Wait     `json:"wait"`

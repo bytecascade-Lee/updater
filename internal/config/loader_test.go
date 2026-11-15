@@ -376,3 +376,67 @@ func TestDefaultsResolution(t *testing.T) {
 		}
 	})
 }
+
+// TestRejectUnknownFields 覆盖严格解析：任何更新器不认识的键都必须报错，
+// 包括拼写错误（timeoutt）与被删除的旧版字段（runtime.logFile / wait.pid），
+// 以及编辑器关联指令 "$schema" 必须被放行。
+func TestRejectUnknownFields(t *testing.T) {
+	cases := []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{
+			name:    "顶层未知字段",
+			body:    fmt.Sprintf("{\n\"version\": %d,\n%s,\n\"unknown\": 1\n}", SupportedConfigVersion, updBase),
+			wantErr: `unknown field "unknown"`,
+		},
+		{
+			name:    "嵌套拼写错误",
+			body:    fmt.Sprintf("{\n\"version\": %d,\n\"wait\": { \"timeoutt\": 1 },\n%s\n}", SupportedConfigVersion, updBase),
+			wantErr: `unknown field "timeoutt"`,
+		},
+		{
+			name:    "旧版 logFile 被拒",
+			body:    fmt.Sprintf("{\n\"version\": %d,\n\"runtime\": { \"logFile\": \"C:/logs/a.log\" },\n%s\n}", SupportedConfigVersion, updBase),
+			wantErr: `unknown field "logFile"`,
+		},
+		{
+			name:    "旧版 wait.pid 被拒",
+			body:    fmt.Sprintf("{\n\"version\": %d,\n\"wait\": { \"pid\": 1234 },\n%s\n}", SupportedConfigVersion, updBase),
+			wantErr: `unknown field "pid"`,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := loadBody(t, c.body)
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("want error containing %q, got %v", c.wantErr, err)
+			}
+		})
+	}
+
+	t.Run("$schema 放行", func(t *testing.T) {
+		body := fmt.Sprintf("{\n\"$schema\": \"./config.schema.json\",\n\"version\": %d,\n%s\n}", SupportedConfigVersion, updBase)
+		if _, err := loadBody(t, body); err != nil {
+			t.Fatalf("$schema should be accepted, got %v", err)
+		}
+	})
+}
+
+// TestLegacyConfigReportsVersionFirst 旧版配置通常同时带着已删除的字段
+// （runtime.logFile / wait.pid）。版本门必须先于严格解析生效，否则报错会指向
+// "未知字段 logFile"，把用户引向错误的处置方向。
+func TestLegacyConfigReportsVersionFirst(t *testing.T) {
+	body := `{
+"version": 1,
+"runtime": { "logFile": "C:/logs/a.log" },
+"wait": { "pid": 1234 },
+"update": { "source": "C:/src", "target": "C:/app" },
+"launch": { "execution": { "path": "C:/app/app.exe" } }
+}`
+	_, err := loadBody(t, body)
+	if err == nil || !strings.Contains(err.Error(), "unsupported config version 1") {
+		t.Fatalf("want version gate error first, got %v", err)
+	}
+}

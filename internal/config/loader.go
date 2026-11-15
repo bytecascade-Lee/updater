@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,13 +51,29 @@ type optionalFields struct {
 }
 
 // Load 读取配置文件，应用默认值并执行校验。
+//
+// 先做版本门再严格解析：旧版配置往往同时带着已被删除的字段（runtime.logFile、
+// wait.pid），若先严格解析，报错会落在"未知字段"上而不是"配置过旧"，把处置方向指错。
+// 解析本身是严格模式——未知字段直接报错：配置由产家程序生成，出现更新器不认识的字段
+// 意味着两端版本不一致或键名拼错，静默忽略只会让"配了却没生效"在运行时才暴露。
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read config %q: %w", path, err)
 	}
+	var head struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return nil, fmt.Errorf("parse config %q: %w", path, err)
+	}
+	if err := checkVersion(head.Version); err != nil {
+		return nil, err
+	}
 	var cfg Config
-	if err := json.Unmarshal(data, &cfg); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("parse config %q: %w", path, err)
 	}
 	// 第二遍只读"省略即默认"的几个字段：键集是 Config 的子集，且上一遍已做过类型校验，
@@ -112,12 +129,12 @@ func boolOr(p *bool, def bool) bool {
 	return *p
 }
 
-// Validate 校验版本号、必填字段、PID 列表、日志级别、绝对路径、launch 枚举与备份落点。
-func (c *Config) Validate() error {
-	// 版本门：只认 SupportedConfigVersion。两种错误方向的处置动作相反，故文案分开：
-	// 过新 = 更新器自己落后，需升级更新器；过旧 = 生成配置的一方落后，需升级产家。
-	switch v := c.Version; {
+// checkVersion 执行版本门：只认 SupportedConfigVersion。两种错误方向的处置动作相反，
+// 故文案分开——过新说明更新器自己落后，过旧说明生成配置的一方落后。
+func checkVersion(v int) error {
+	switch {
 	case v == SupportedConfigVersion:
+		return nil
 	case v > SupportedConfigVersion:
 		return fmt.Errorf(
 			"unsupported config version %d: this updater supports config version %d, please upgrade the updater tool",
@@ -128,6 +145,13 @@ func (c *Config) Validate() error {
 			"unsupported config version %d: this updater only accepts config version %d, the config is outdated, please upgrade the program that generates it",
 			v, SupportedConfigVersion,
 		)
+	}
+}
+
+// Validate 校验版本号、必填字段、PID 列表、日志级别、绝对路径、launch 枚举与备份落点。
+func (c *Config) Validate() error {
+	if err := checkVersion(c.Version); err != nil {
+		return err
 	}
 
 	for i, p := range c.Wait.PIDs {
