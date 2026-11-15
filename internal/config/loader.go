@@ -11,14 +11,43 @@ import (
 	"updater/pkg/winutil"
 )
 
-// 日志级别默认值：取 logrus 的默认级别 Info，保证不配置分级时行为与旧版一致。
+// 默认值：与 config.schema.json 中的 "default" 一一对应。
 const (
+	// DefaultConsoleLevel / DefaultFileLevel 取 logrus 的默认级别 Info。
 	DefaultConsoleLevel = "info"
 	DefaultFileLevel    = "info"
+	// DefaultWaitTimeout / DefaultWaitInterval 等待旧进程退出的默认超时与轮询间隔（毫秒）。
+	DefaultWaitTimeout  = 5000
+	DefaultWaitInterval = 250
+	// DefaultMaxAttempts 回滚时启动 fallbackExecutable 的默认尝试次数。
+	DefaultMaxAttempts = 1
 )
 
 // logLevelNames logrus 接受的级别名（logrus.ParseLevel），用于校验级别字段。
 var logLevelNames = []string{"panic", "fatal", "error", "warn", "warning", "info", "debug", "trace"}
+
+// optionalFields 是"省略即取默认值"字段的影子结构。
+//
+// 值类型无法区分"字段省略"与"显式写了零值"（如 cleanBeforeCopy: false、maxAttempts: 0），
+// 故在解析期用指针把这几个字段单独读一遍，填好默认值后即丢弃；运行期只面对值类型，
+// 不再需要判空。
+type optionalFields struct {
+	Wait struct {
+		Timeout  *int `json:"timeout"`
+		Interval *int `json:"interval"`
+	} `json:"wait"`
+	Update struct {
+		CleanBeforeCopy *bool `json:"cleanBeforeCopy"`
+	} `json:"update"`
+	Launch struct {
+		Lifecycle struct {
+			CaptureToFile *bool `json:"captureToFile"`
+		} `json:"lifecycle"`
+	} `json:"launch"`
+	Rollback struct {
+		MaxAttempts *int `json:"maxAttempts"`
+	} `json:"rollback"`
+}
 
 // Load 读取配置文件，应用默认值并执行校验。
 func Load(path string) (*Config, error) {
@@ -30,45 +59,57 @@ func Load(path string) (*Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parse config %q: %w", path, err)
 	}
-	cfg.applyDefaults()
+	// 第二遍只读"省略即默认"的几个字段：键集是 Config 的子集，且上一遍已做过类型校验，
+	// 正常不会再失败；这里也不能开启未知字段拒绝，否则 Config 的其余键都会被判为未知。
+	var opt optionalFields
+	if err := json.Unmarshal(data, &opt); err != nil {
+		return nil, fmt.Errorf("parse config %q: %w", path, err)
+	}
+	cfg.applyDefaults(opt)
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	return &cfg, nil
 }
 
-// applyDefaults 填充文档规定的默认值。
+// applyDefaults 按文档规定的默认值填充省略项。
 //
-// 默认值一次性在解析期填好，运行期只面对取值明确的结构——包括 runtime.log 的路径与
-// 级别：只有一个配置版本，不存在"该字段属于别的版本"的歧义，因此可以直接预填。
-func (c *Config) applyDefaults() {
+// 默认值一次性在解析期填好，运行期只面对取值明确的结构——包括 runtime.log 的级别：
+// 只有一个配置版本，不存在"该字段属于别的版本"的歧义，因此可以直接预填。
+func (c *Config) applyDefaults(opt optionalFields) {
 	if c.Runtime.Log.Level.Console == "" {
 		c.Runtime.Log.Level.Console = DefaultConsoleLevel
 	}
 	if c.Runtime.Log.Level.File == "" {
 		c.Runtime.Log.Level.File = DefaultFileLevel
 	}
-	if c.Wait.Timeout == nil {
-		c.Wait.Timeout = new(5000)
-	}
-	if c.Wait.Interval == nil {
-		c.Wait.Interval = new(250)
-	}
-	if c.Update.CleanBeforeCopy == nil {
-		c.Update.CleanBeforeCopy = new(true)
-	}
+	c.Wait.Timeout = intOr(opt.Wait.Timeout, DefaultWaitTimeout)
+	c.Wait.Interval = intOr(opt.Wait.Interval, DefaultWaitInterval)
+	c.Update.CleanBeforeCopy = boolOr(opt.Update.CleanBeforeCopy, true)
 	if c.Launch.Execution.Mode == "" {
 		c.Launch.Execution.Mode = "direct"
 	}
 	if c.Launch.Lifecycle.CaptureFormat == "" {
 		c.Launch.Lifecycle.CaptureFormat = CaptureFormatLog
 	}
-	if c.Launch.Lifecycle.CaptureToFile == nil {
-		c.Launch.Lifecycle.CaptureToFile = new(true)
+	c.Launch.Lifecycle.CaptureToFile = boolOr(opt.Launch.Lifecycle.CaptureToFile, true)
+	c.Rollback.MaxAttempts = intOr(opt.Rollback.MaxAttempts, DefaultMaxAttempts)
+}
+
+// intOr 返回指针所指的值，指针为空（字段省略或写 null）时返回默认值。
+func intOr(p *int, def int) int {
+	if p == nil {
+		return def
 	}
-	if c.Rollback.MaxAttempts == nil {
-		c.Rollback.MaxAttempts = new(1)
+	return *p
+}
+
+// boolOr 返回指针所指的值，指针为空（字段省略或写 null）时返回默认值。
+func boolOr(p *bool, def bool) bool {
+	if p == nil {
+		return def
 	}
+	return *p
 }
 
 // Validate 校验版本号、必填字段、PID 列表、日志级别、绝对路径、launch 枚举与备份落点。
@@ -93,6 +134,10 @@ func (c *Config) Validate() error {
 		if p <= 0 {
 			return fmt.Errorf("wait.pids[%d] = %d: pid must be a positive integer", i, p)
 		}
+	}
+	// 默认值在解析期填好，此处 0 只可能是显式写入——0 次尝试等于回滚必然失败。
+	if c.Rollback.MaxAttempts < 1 {
+		return fmt.Errorf("rollback.maxAttempts must be at least 1, got %d", c.Rollback.MaxAttempts)
 	}
 
 	// 日志级别：大小写不敏感，统一归一化为小写；非法名称直接报错而不是回退默认级别。

@@ -70,8 +70,8 @@ func ExecuteLaunch(l *config.Launch, prog *ui.Progress) error {
 		// capture 模式：子进程输出改由捕获 writer 投递，进度条不再显示（避免与输出交错）
 		prog.Finish()
 		captured = logger.CaptureWriter(logger.CaptureOptions{
-			LogFormat: l.Lifecycle.CaptureFormatOrDefault() == config.CaptureFormatLog,
-			ToFile:    l.Lifecycle.CaptureToFileEnabled(),
+			LogFormat: l.Lifecycle.CaptureFormat == config.CaptureFormatLog,
+			ToFile:    l.Lifecycle.CaptureToFile,
 		})
 		cmd.Stdout = captured
 		cmd.Stderr = captured
@@ -79,7 +79,7 @@ func ExecuteLaunch(l *config.Launch, prog *ui.Progress) error {
 		defer flushCapture(captured)
 		logger.Infof(
 			"capturing child output: format=%s toFile=%v",
-			l.Lifecycle.CaptureFormatOrDefault(), l.Lifecycle.CaptureToFileEnabled(),
+			l.Lifecycle.CaptureFormat, l.Lifecycle.CaptureToFile,
 		)
 	}
 	if err := cmd.Start(); err != nil {

@@ -288,7 +288,7 @@ func TestCaptureFields(t *testing.T) {
 		if got := cfg.Launch.Lifecycle.CaptureFormat; got != CaptureFormatLog {
 			t.Fatalf("captureFormat = %q, want %q", got, CaptureFormatLog)
 		}
-		if !cfg.Launch.Lifecycle.CaptureToFileEnabled() {
+		if !cfg.Launch.Lifecycle.CaptureToFile {
 			t.Fatalf("captureToFile should default to true")
 		}
 	})
@@ -300,7 +300,7 @@ func TestCaptureFields(t *testing.T) {
 		if got := cfg.Launch.Lifecycle.CaptureFormat; got != CaptureFormatRaw {
 			t.Fatalf("captureFormat = %q, want %q", got, CaptureFormatRaw)
 		}
-		if cfg.Launch.Lifecycle.CaptureToFileEnabled() {
+		if cfg.Launch.Lifecycle.CaptureToFile {
 			t.Fatalf("captureToFile should be false")
 		}
 	})
@@ -308,6 +308,71 @@ func TestCaptureFields(t *testing.T) {
 		_, err := loadLifecycleBody(t, `{ "captureFormat": "nested" }`)
 		if err == nil || !strings.Contains(err.Error(), "launch.lifecycle.captureFormat must be") {
 			t.Fatalf("want captureFormat enum error, got %v", err)
+		}
+	})
+}
+
+// TestDefaultsResolution 覆盖"省略即默认值"的字段：省略时由解析期填好默认值，
+// 显式给出的零值（false / 0）必须原样保留，不被默认值覆盖。
+func TestDefaultsResolution(t *testing.T) {
+	t.Run("全部省略", func(t *testing.T) {
+		cfg, err := loadBody(t, fmt.Sprintf("{\n\"version\": %d,\n%s\n}", SupportedConfigVersion, updBase))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.Wait.Timeout != DefaultWaitTimeout {
+			t.Fatalf("wait.timeout = %d, want %d", cfg.Wait.Timeout, DefaultWaitTimeout)
+		}
+		if cfg.Wait.Interval != DefaultWaitInterval {
+			t.Fatalf("wait.interval = %d, want %d", cfg.Wait.Interval, DefaultWaitInterval)
+		}
+		if !cfg.Update.CleanBeforeCopy {
+			t.Fatalf("cleanBeforeCopy should default to true")
+		}
+		if !cfg.Launch.Lifecycle.CaptureToFile {
+			t.Fatalf("captureToFile should default to true")
+		}
+		if cfg.Rollback.MaxAttempts != DefaultMaxAttempts {
+			t.Fatalf("rollback.maxAttempts = %d, want %d", cfg.Rollback.MaxAttempts, DefaultMaxAttempts)
+		}
+	})
+
+	t.Run("显式零值保留", func(t *testing.T) {
+		body := fmt.Sprintf(`{
+"version": %d,
+"wait": { "timeout": 0, "interval": 0 },
+"update": { "source": "C:/src", "target": "C:/app", "cleanBeforeCopy": false },
+"launch": { "execution": { "path": "C:/app/app.exe" }, "lifecycle": { "captureToFile": false } },
+"rollback": { "maxAttempts": 3 }
+}`, SupportedConfigVersion)
+		cfg, err := loadBody(t, body)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.Wait.Timeout != 0 || cfg.Wait.Interval != 0 {
+			t.Fatalf("timeout/interval = %d/%d, want 0/0", cfg.Wait.Timeout, cfg.Wait.Interval)
+		}
+		if cfg.Update.CleanBeforeCopy {
+			t.Fatalf("cleanBeforeCopy should stay false")
+		}
+		if cfg.Launch.Lifecycle.CaptureToFile {
+			t.Fatalf("captureToFile should stay false")
+		}
+		if cfg.Rollback.MaxAttempts != 3 {
+			t.Fatalf("rollback.maxAttempts = %d, want 3", cfg.Rollback.MaxAttempts)
+		}
+	})
+
+	t.Run("maxAttempts 小于 1 报错", func(t *testing.T) {
+		body := fmt.Sprintf(`{
+"version": %d,
+"update": { "source": "C:/src", "target": "C:/app" },
+"launch": { "execution": { "path": "C:/app/app.exe" } },
+"rollback": { "maxAttempts": 0 }
+}`, SupportedConfigVersion)
+		_, err := loadBody(t, body)
+		if err == nil || !strings.Contains(err.Error(), "rollback.maxAttempts must be at least 1") {
+			t.Fatalf("want maxAttempts validation error, got %v", err)
 		}
 	})
 }

@@ -21,7 +21,7 @@ import (
 // logFile 为更新器自身的日志文件路径（可为空）；当它位于 target 内时，会与
 // updater 自身一样被隐式跳过（备份/清理/写入），避免运行中的文件句柄影响替换。
 func ExecuteUpdate(upd *config.Update, logFile string, prog *ui.Progress) (string, error) {
-	logger.Infof("update stage started: source=%s target=%s cleanBeforeCopy=%v backupEnabled=%v", upd.Source, upd.Target, *upd.CleanBeforeCopy, upd.Backup.Enabled)
+	logger.Infof("update stage started: source=%s target=%s cleanBeforeCopy=%v backupEnabled=%v", upd.Source, upd.Target, upd.CleanBeforeCopy, upd.Backup.Enabled)
 	self, _ := os.Executable()
 
 	// 1. 自检：updater 自身/日志文件位于 target 内时仅记录警告，不阻塞流程
@@ -49,7 +49,7 @@ func ExecuteUpdate(upd *config.Update, logFile string, prog *ui.Progress) (strin
 	}
 
 	// 3. 清理
-	if upd.CleanBeforeCopy == nil || *upd.CleanBeforeCopy {
+	if upd.CleanBeforeCopy {
 		prog.Update("[update] cleaning %s (preserving %d entries)", upd.Target, len(upd.Preserve))
 		if err := cleanTarget(upd.Target, upd.Preserve, self, logFile); err != nil {
 			return backupLocation, fmt.Errorf("clean %s: %w", upd.Target, err)

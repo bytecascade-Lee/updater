@@ -49,9 +49,9 @@ type Wait struct {
 	// 省略或空数组表示跳过等待阶段。元素必须为正整数，否则直接报错——
 	// 容忍非法 PID 只会让等待阶段被静默跳过，从而在文件仍被占用时开始替换。
 	PIDs      []int `json:"pids"`
-	Timeout   *int  `json:"timeout"`   // 默认 5000 ms
+	Timeout   int   `json:"timeout"`   // 省略 → DefaultWaitTimeout
 	ForceKill bool  `json:"forceKill"` // 超时后是否强制终止
-	Interval  *int  `json:"interval"`  // 默认 250 ms
+	Interval  int   `json:"interval"`  // 省略 → DefaultWaitInterval
 }
 
 // Update 文件替换核心操作。
@@ -59,7 +59,7 @@ type Update struct {
 	Source          string   `json:"source"`
 	Target          string   `json:"target"`
 	Preserve        []string `json:"preserve"`
-	CleanBeforeCopy *bool    `json:"cleanBeforeCopy"` // 默认 true
+	CleanBeforeCopy bool     `json:"cleanBeforeCopy"` // 省略 → true
 	Backup          Backup   `json:"backup"`
 }
 
@@ -114,29 +114,12 @@ type Lifecycle struct {
 	CaptureFormat string `json:"captureFormat"`
 	// CaptureToFile 捕获输出是否写入日志文件：false = 只上控制台；true（省略时的默认值）=
 	// 也写入日志文件，且 CaptureFormat 为 log 时忽略文件级别阈值，保证捕获内容全部落盘。
-	// 用指针区分"省略"（默认 true）与显式 false。
-	CaptureToFile *bool `json:"captureToFile"`
-}
-
-// CaptureFormatOrDefault 返回有效的捕获形态，空值视为 [`CaptureFormatLog`]。
-func (l Lifecycle) CaptureFormatOrDefault() string {
-	if l.CaptureFormat == "" {
-		return CaptureFormatLog
-	}
-	return l.CaptureFormat
-}
-
-// CaptureToFileEnabled 报告捕获输出是否写入日志文件，省略（nil）时默认 true。
-func (l Lifecycle) CaptureToFileEnabled() bool {
-	if l.CaptureToFile == nil {
-		return true
-	}
-	return *l.CaptureToFile
+	CaptureToFile bool `json:"captureToFile"`
 }
 
 // Rollback 失败恢复策略。
 type Rollback struct {
 	Enabled            bool   `json:"enabled"`
 	FallbackExecutable string `json:"fallbackExecutable"`
-	MaxAttempts        *int   `json:"maxAttempts"` // 默认 1
+	MaxAttempts        int    `json:"maxAttempts"` // 省略 → DefaultMaxAttempts
 }

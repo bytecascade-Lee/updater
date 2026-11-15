@@ -14,7 +14,7 @@ import (
 
 // ExecuteRollback 还原备份并启动旧进程（始终分离，忽略生命周期配置，重试 maxAttempts 次）。
 func ExecuteRollback(cfg *config.Config, backupLocation string, prog *ui.Progress) error {
-	logger.Infof("rollback stage started: restore=%s fallback=%q maxAttempts=%d", backupLocation, cfg.Rollback.FallbackExecutable, *cfg.Rollback.MaxAttempts)
+	logger.Infof("rollback stage started: restore=%s fallback=%q maxAttempts=%d", backupLocation, cfg.Rollback.FallbackExecutable, cfg.Rollback.MaxAttempts)
 	if backupLocation == "" {
 		return fmt.Errorf("backup location is empty; nothing to restore")
 	}
@@ -39,10 +39,8 @@ func ExecuteRollback(cfg *config.Config, backupLocation string, prog *ui.Progres
 	if _, err := os.Stat(fallback); err != nil {
 		return fmt.Errorf("fallback executable %q: %w", fallback, err)
 	}
-	attempts := 1
-	if cfg.Rollback.MaxAttempts != nil && *cfg.Rollback.MaxAttempts > 0 {
-		attempts = *cfg.Rollback.MaxAttempts
-	}
+	// maxAttempts 在 config.Validate 中已保证 >= 1（省略时由解析期填为 DefaultMaxAttempts）
+	attempts := cfg.Rollback.MaxAttempts
 	var lastErr error
 	for i := 0; i < attempts; i++ {
 		prog.Update("[rollback] launching fallback (attempt %d/%d)", i+1, attempts)
