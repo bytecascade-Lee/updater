@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,7 +16,8 @@ class GitError(_process.ProcessError):
     """git 命令失败。"""
 
 
-def _git(args: list[str], cwd: Path | None = None) -> str:
+def run(args: Sequence[str], cwd: Path | None = None) -> str:
+    """执行任意 git 子命令，返回去除首尾空白的 stdout。"""
     try:
         return _process.run(["git", *args], cwd=cwd).stdout.strip()
     except _process.ProcessError as exc:
@@ -25,7 +27,7 @@ def _git(args: list[str], cwd: Path | None = None) -> str:
 def is_repo(cwd: Path | None = None) -> bool:
     """当前目录是否在 git 仓库内。"""
     try:
-        _git(["rev-parse", "--git-dir"], cwd)
+        run(["rev-parse", "--git-dir"], cwd)
     except GitError:
         return False
     return True
@@ -33,21 +35,21 @@ def is_repo(cwd: Path | None = None) -> bool:
 
 def rev_parse(ref: str, cwd: Path | None = None) -> str:
     """把 ref（tag / 短 hash / 分支）解析为对象 hash；无法解析时抛 GitError。"""
-    return _git(["rev-parse", ref], cwd)
+    return run(["rev-parse", ref], cwd)
 
 
 def head_hash(*, short: bool = False, cwd: Path | None = None) -> str:
     """HEAD 的 commit hash；short=True 取短 hash。"""
-    return _git(["rev-parse", "--short", "HEAD"] if short else ["rev-parse", "HEAD"], cwd)
+    return run(["rev-parse", "--short", "HEAD"] if short else ["rev-parse", "HEAD"], cwd)
 
 
 def branch(cwd: Path | None = None) -> str:
     """当前分支名；detached HEAD 时返回 detached@<tag> 或 detached@<短 hash>。"""
-    name = _git(["rev-parse", "--abbrev-ref", "HEAD"], cwd)
+    name = run(["rev-parse", "--abbrev-ref", "HEAD"], cwd)
     if name != "HEAD":
         return name
     try:
-        tag = _git(["describe", "--tags", "--exact-match"], cwd)
+        tag = run(["describe", "--tags", "--exact-match"], cwd)
     except GitError:
         return f"detached@{head_hash(short=True, cwd=cwd)}"
     return f"detached@{tag}"
@@ -55,17 +57,17 @@ def branch(cwd: Path | None = None) -> str:
 
 def commit_count(cwd: Path | None = None) -> int:
     """从初始提交到 HEAD 的提交总数。"""
-    return int(_git(["rev-list", "--count", "HEAD"], cwd))
+    return int(run(["rev-list", "--count", "HEAD"], cwd))
 
 
 def head_commit_time(cwd: Path | None = None) -> str:
     """HEAD 的提交时间（committer date，ISO 8601）。"""
-    return _git(["log", "-1", "--format=%cd", "--date=iso8601-strict"], cwd)
+    return run(["log", "-1", "--format=%cd", "--date=iso8601-strict"], cwd)
 
 
 def tags(cwd: Path | None = None) -> list[str]:
     """全部 tag，按创建时间从新到旧。"""
-    return [line for line in _git(["tag", "--sort=-creatordate"], cwd).splitlines() if line]
+    return [line for line in run(["tag", "--sort=-creatordate"], cwd).splitlines() if line]
 
 
 def latest_tag(cwd: Path | None = None) -> str | None:
@@ -116,7 +118,7 @@ def commit_range(start: str | None = None, end: str | None = None, cwd: Path | N
         spec = f"{start}..{end}"
 
     fmt = "%H%x00%h%x00%ct%x00%ci%x00%s%x00%b%x01"
-    raw = _git(["log", spec, f"--pretty=format:{fmt}", "--reverse"], cwd)
+    raw = run(["log", spec, f"--pretty=format:{fmt}", "--reverse"], cwd)
 
     commits: list[Commit] = []
     for block in raw.rstrip("\x01").split("\x01"):

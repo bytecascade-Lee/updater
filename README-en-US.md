@@ -107,12 +107,22 @@ GOOS=windows GOARCH=arm64 go build -o updater.exe -ldflags="-X main.Version=v1.0
 ### Build Scripts
 
 ```bash
-# Local build (all architectures)
-uv run python scripts/release_local.py v1.0.0 --target all
-
-# CI build (GitHub Actions)
-uv run python scripts/release_ci.py build --target x86_64
+# Local build (snapshot version with build info, output under release/Local/<full version>/)
+uv run python scripts/build.py 1.0.0 --target all
 ```
+
+All entries under `scripts/` are invoked as `uv run python scripts/<entry>.py`:
+
+| Entry        | Purpose                                                                                                              |
+|--------------|----------------------------------------------------------------------------------------------------------------------|
+| `build.py`   | Local build: appends `<branch>.<commit count>.<short hash>` to the version; artifact naming matches CI but carries build info |
+| `release.py` | CI only: `validate` checks the release version, `build --target <target>` builds one target, `publish` ships GitHub + CNB releases |
+| `check.py`   | Static checks (go vet / gofmt / ruff / basedpyright) plus contract checks (config version, manifest example, JSON validity)   |
+| `test.py`    | `go test ./...`, arguments passed through                                                                             |
+| `format.py`  | gofmt + ruff format + ruff check --fix; `--check` verifies without writing                                             |
+
+Developer tools (not part of the release chain): `scripts/tool/download_actions_logs.py` and
+`scripts/tool/generate_commit_message.py`.
 
 ## Update Manifest
 
@@ -135,9 +145,16 @@ updater/
 │   └── ui/               # Progress bar & console output
 ├── pkg/winutil/          # Windows utilities (process ops, etc.)
 ├── scripts/              # Build & release scripts (Python)
-│   ├── release_local.py  # Local build
-│   ├── release_ci.py     # CI build
-│   └── publish.py        # Publish (GitHub + CNB)
+│   ├── build.py          # Local build entry
+│   ├── release.py        # CI build & release entry
+│   ├── check.py          # Static checks & contract verification
+│   ├── test.py           # go test entry
+│   ├── format.py         # Formatting entry
+│   ├── build/            # Build layer: metadata, artifact naming, build
+│   ├── release/          # Release layer: assets, manifests, notes, GitHub / CNB
+│   ├── cli/              # External command wrappers: git / gh / cnb / go / uv
+│   ├── common/           # Target matrix, version, constants, entities
+│   └── tool/             # Developer tools (log download, changelog generation)
 ├── .github/workflows/    # GitHub Actions
 │   ├── release.yaml      # Release pipeline
 │   └── sync-mirrors.yaml # CNB mirror sync

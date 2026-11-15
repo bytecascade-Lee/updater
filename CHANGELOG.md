@@ -12,11 +12,22 @@ All notable changes to this project will be documented in this file.
 - **配置改为严格解析**：`Load` 改用 `json.Decoder` + `DisallowUnknownFields`，出现更新器不认识的键（含键名拼错与已删除的旧字段）直接报错，不再静默忽略（`internal/config/loader.go`）
 - **非法取值不再降级为告警**：`wait.pids` 中的非正整数由「记告警后忽略」改为报错（避免等待阶段被静默跳过、在文件仍被占用时开始替换）；无法识别的日志级别名称由「回退 info」改为报错；`rollback.maxAttempts` 显式 0 报错（`internal/config/loader.go`）
 - `version` 必须是 JSON 整数，`"3"` 这类整数字符串不再被接受（删除 `FlexibleInt`）（`internal/config/schema.go`）
+- **脚本入口重排**：`release_local.py` / `release_ci.py` / `publish.py` 下线，改为 `build.py` / `release.py` / `check.py` / `test.py` / `format.py` 五个入口，CI 工作流同步切换（`scripts/`、`.github/workflows/release.yaml`）
+
+### Added
+
+- 新增 `scripts/cli/` 层：`_process`（统一执行/编码/错误翻译）、`git`、`gh`（含 Actions API）、`cnb`（Windows 上经 node 调用 cli 入口）、`go`（build/vet/test/gofmt）、`uv`（开发工具执行）
+- 新增 `scripts/common/` 层：`enums`（OS / Arch 枚举）、`support`（**目标矩阵**：Target + BuildRule，标注每个目标的构建宿主约束）、`constant`、`ci`（Actions 环境读取）、`utils`、`version`、`entity`（Artifact / Manifest）
+- 新增 `scripts/build/` 层：`metadata`（ldflags 注入）、`packager`（产物命名与目录布局）、`builder`（单目标构建）
+- 新增 `scripts/release/` 层：`assets`（产物收集与缺件校验）、`manifest`（双清单落盘）、`notes`（发布说明提取）、`github`（Release 发布）、`cnb`（Release 同步与附件三步上传）
+- 新增 `scripts/tool/`：`download_actions_logs.py`（原 `download_ci_logs.py`）、`generate_commit_message.py`，改为复用 `cli/` 层
+- 新增 `scripts/check.py` 的三条契约核对：Go `SupportedConfigVersion` 与 Python `CONFIG_SCHEMA_VERSION` 一致、`latest-example.json` 与目标矩阵一致、Schema 与样例 JSON 合法
+- 新增 `common/entity/manifest.py` 的 `Manifest.from_dict`，check 与生产共用同一套清单断言
+- pyproject 增加 ruff / basedpyright 配置与 dev 依赖；`.gitattributes` 为 `*.go` 固定 `eol=lf`（`core.autocrlf=true` 下 git 会把 Go 文件检出成 CRLF，导致 `gofmt -l` 全量标脏）
 
 ### Changed
 
-- 默认值改为解析期一次性填充：`Load` 增加第二遍解码，用 `optionalFields` 影子结构区分「字段省略」与「显式零值」，填好后丢弃；新增 `DefaultWaitTimeout` / `DefaultWaitInterval` / `DefaultMaxAttempts` 常量与 `intOr` / `boolOr` 辅助（`internal/config/loader.go`）
-- `Wait.Timeout`、`Wait.Interval`、`Update.CleanBeforeCopy`、`Lifecycle.CaptureToFile`、`Rollback.MaxAttempts` 由 `*int` / `*bool` 改为值类型，运行期不再判空解引用（`internal/config/schema.go`、`internal/runner/orchestrator.go`、`internal/runner/update.go`、`internal/runner/rollback.go`、`internal/runner/launch.go`）
+- 默认值改为解析期一次性填充：`Load` 增加第二遍解码，用 `optionalFields` 影子结构区分「字段省略」与「显式零值」，填好后丢弃；新增 `DefaultWaitTimeout` / `DefaultWaitInterval` / `DefaultMaxAttempts` 常量与 `intOr` / `boolOr` 辅助（`internal/config/loader.go`）- `Wait.Timeout`、`Wait.Interval`、`Update.CleanBeforeCopy`、`Lifecycle.CaptureToFile`、`Rollback.MaxAttempts` 由 `*int` / `*bool` 改为值类型，运行期不再判空解引用（`internal/config/schema.go`、`internal/runner/orchestrator.go`、`internal/runner/update.go`、`internal/runner/rollback.go`、`internal/runner/launch.go`）
 - 删除 `Lifecycle.CaptureFormatOrDefault` / `CaptureToFileEnabled` 两个运行期兜底访问器，launch 阶段直接读字段（`internal/config/schema.go`、`internal/runner/launch.go`）
 - 版本门前移至严格解析之前：先读 `version` 再做未知字段校验，旧版配置报「配置过旧」而不是「未知字段 logFile」（`internal/config/loader.go`）
 - `rollback.maxAttempts` 的「nil 或 <= 0 回退 1」改为由 `Validate` 保证 `>= 1`，`ExecuteRollback` 直接取用（`internal/runner/rollback.go`）
@@ -26,10 +37,19 @@ All notable changes to this project will be documented in this file.
 - `example.json` 的 `launch.execution.mode` 显式写为 `direct`，与默认值一致（`example.json`）
 - README 补充配置版本与严格解析说明（`README.md`、`README-en-US.md`）
 - 重写配置测试：新增 `TestConfigVersionGate`、`TestWaitPIDs`、`TestDefaultsResolution`、`TestRejectUnknownFields`、`TestLegacyConfigReportsVersionFirst`、`TestPreflightBackupLocationInsideTarget`，删除 v1/v2 兼容矩阵与跨版本取值用例（`internal/config/loader_test.go`、`internal/runner/preflight_test.go`）
+- `release.yaml` 构建 job 改为 matrix（`x86_64` / `arm64`，`fail-fast: false`），三个 job 全部走 `scripts/release.py`；CI 用 `--no-dev` 避免安装 lint 工具（`.github/workflows/release.yaml`）
+- `latest-example.json` 改为**合法清单**：字段值换成真实格式（https URL、64 位 sha256、数值 size），既当文档又能被 check 校验（`latest-example.json`）
+- README 更新脚本入口表与项目结构（`README.md`、`README-en-US.md`）
+
+### Fixed
+
+- 修正构建信息注入的静默失效：`cmd/updater/main.go` 声明的是 `Branch`，旧脚本注入 `-X main.GitBranch` 从未生效（linker 不报错，只是留空），`--build-info` 的 `branch` 字段恒为空串；现由 `build/metadata.py` 注入 `main.Branch`（`scripts/build/metadata.py`）
+- `latest-example.json` 的 `schemaVersion` 由 2 修正为 3，与配置结构版本对齐（`latest-example.json`）
 
 ### Removed
 
 - 移除配置兼容层：`FlexibleInt`、`Runtime.LogFile`、`Log.ConsoleLevel` / `Log.FileLevel`、`Wait.PID`、`Config.Warnings`，以及 `normalize()` / `normalizeLog()` 与 `logFieldCandidate` / `logFieldPair` / `adoptLogField` 候选链（`internal/config/`）
+- 移除旧脚本入口与旧模块：`release_local.py`、`release_ci.py`、`publish.py`、`download_ci_logs.py`、`generate_commit_message.py`（迁至 `scripts/tool/`）、`common/{builder,gh,git}.py`（分别由 `build/builder.py`、`cli/gh.py`、`cli/git.py` 取代）（`scripts/`）
 
 ---
 

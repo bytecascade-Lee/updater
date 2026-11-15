@@ -104,12 +104,22 @@ GOOS=windows GOARCH=arm64 go build -o updater.exe -ldflags="-X main.Version=v1.0
 ### 使用构建脚本
 
 ```bash
-# 本地构建（所有架构）
-uv run python scripts/release_local.py v1.0.0 --target all
-
-# CI 构建（GitHub Actions）
-uv run python scripts/release_ci.py build --target x86_64
+# 本地构建（带构建信息的快照版本，产物在 release/Local/<完整版本>/）
+uv run python scripts/build.py 1.0.0 --target all
 ```
+
+`scripts/` 下的入口统一用 `uv run python scripts/<入口>.py` 调用：
+
+| 入口              | 作用                                                                                    |
+|-----------------|---------------------------------------------------------------------------------------|
+| `build.py`      | 本地构建：版本号后追加 `<分支>.<提交数>.<短哈希>`，产物名与 CI 一致但带构建信息                                 |
+| `release.py`    | CI 专用：`validate` 校验发布版本、`build --target <目标>` 构建单个目标、`publish` 发布 GitHub + CNB Release |
+| `check.py`      | 静态检查（go vet / gofmt / ruff / basedpyright）+ 三条契约核对（配置版本、清单样例、JSON 合法性）                 |
+| `test.py`       | `go test ./...`，参数直通                                                                 |
+| `format.py`     | gofmt + ruff format + ruff check --fix；`--check` 只检查不写盘                                |
+
+开发辅助工具（不属于发布链）：`scripts/tool/download_actions_logs.py`（下载 Actions 日志）、
+`scripts/tool/generate_commit_message.py`（按范围生成变更日志）。
 
 ## 自动更新清单
 
@@ -132,9 +142,16 @@ updater/
 │   └── ui/               # 进度条与控制台输出
 ├── pkg/winutil/          # Windows 系统工具（进程操作等）
 ├── scripts/              # 构建与发布脚本（Python）
-│   ├── release_local.py  # 本地构建
-│   ├── release_ci.py     # CI 构建
-│   └── publish.py        # 发布（GitHub + CNB）
+│   ├── build.py          # 本地构建入口
+│   ├── release.py        # CI 构建与发布入口
+│   ├── check.py          # 静态检查与契约核对入口
+│   ├── test.py           # go test 入口
+│   ├── format.py         # 格式化入口
+│   ├── build/            # 构建层：元数据、产物命名、构建
+│   ├── release/          # 发布层：产物收集、清单、发布说明、GitHub / CNB
+│   ├── cli/              # 外部命令封装：git / gh / cnb / go / uv
+│   ├── common/           # 目标矩阵、版本、常量、清单与产物实体
+│   └── tool/             # 开发辅助工具（日志下载、变更日志）
 ├── .github/workflows/    # GitHub Actions
 │   ├── release.yaml      # 发布流水线
 │   └── sync-mirrors.yaml # CNB 镜像同步
