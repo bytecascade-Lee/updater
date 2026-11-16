@@ -57,7 +57,7 @@ def test(*, cwd: Path, packages: Sequence[str] = ("./...",), extra_args: Sequenc
 
 def format(*, check: bool = False, cwd: Path | None = None) -> None:
     """返回格式不符合 gofmt 的文件列表"""
-    args = ["gofmt", *(["-w"] if not check else [])]
+    args = ["fmt", *(["-w"] if not check else [])]
     if check:
         result = TOOL.text(args, cwd=cwd)
         files = [line for line in result.splitlines() if line.strip()]
