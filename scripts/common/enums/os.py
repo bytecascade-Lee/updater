@@ -1,45 +1,52 @@
-"""目标操作系统枚举。"""
+#!/usr/bin/env python3
+# -*- coding: UTF-8 -*-
+
+"""
+目标操作系统枚举
+"""
 
 from __future__ import annotations
 
+import os
 import sys
 from enum import StrEnum
 
-# 常见写法 → 规范值（值同时用于产物名与更新清单里的平台段，不能随意改）
-_ALIASES = {
-    "win": "windows",
-    "win32": "windows",
-    "windows": "windows",
-    "mac": "darwin",
-    "macos": "darwin",
-    "osx": "darwin",
-    "darwin": "darwin",
-    "linux": "linux",
-}
+
+class OSTypeError(Exception):
+    """os 无法解析：未识别的操作系统类型"""
 
 
 class OS(StrEnum):
-    """产物目标操作系统。"""
+    """操作系统"""
 
     WINDOWS = "windows"
-    MACOS = "darwin"
+    MACOS = "macos"
     LINUX = "linux"
 
     @classmethod
-    def current(cls) -> OS:
-        """当前宿主操作系统；无法识别时抛 ValueError。"""
-        if sys.platform == "win32":
+    def parse(cls, raw: str) -> "OS | None":
+        token = raw.strip().lower()
+        if token == "windows":
+            return cls.WINDOWS
+        if token in {"macos", "darwin"}:
+            return cls.MACOS
+        if token == "linux":
+            return cls.LINUX
+        return None
+
+    @classmethod
+    def current(cls) -> "OS":
+        """本机操作系统"""
+        if os.name == "nt":
             return cls.WINDOWS
         if sys.platform == "darwin":
             return cls.MACOS
         if sys.platform.startswith("linux"):
             return cls.LINUX
-        raise ValueError(f"无法识别的宿主操作系统: {sys.platform}")
+        raise OSTypeError(f"无法识别的操作系统: os.name={os.name!r}，sys.platform={sys.platform!r}")
 
-    @classmethod
-    def parse(cls, raw: str) -> OS:
-        """解析用户输入的操作系统名（大小写不敏感，支持 win / macos / osx 等常见写法）。"""
-        key = raw.strip().lower()
-        if key not in _ALIASES:
-            raise ValueError(f"未知的操作系统: {raw!r}，可选: {', '.join(sorted(set(_ALIASES.values())))}")
-        return cls(_ALIASES[key])
+    @property
+    def exe_suffix(self) -> str:
+        if self == OS.WINDOWS:
+            return ".exe"
+        return ""

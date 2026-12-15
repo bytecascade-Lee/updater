@@ -32,15 +32,11 @@ def _env(extra: Mapping[str, str]) -> dict[str, str]:
     return env
 
 
-def build(*, package: str, output: Path, ldflags: str, goos: str, goarch: str, cwd: Path) -> None:
+def build(package: Path, *, output: Path, goos: str, goarch: str, cwd: Path | None = None) -> None:
     """交叉编译单个目标到 output"""
     output.parent.mkdir(parents=True, exist_ok=True)
-    args = ["build", "-ldflags", ldflags, "-o", str(output), package]
-    TOOL.run(
-        args,
-        cwd=cwd,
-        env=_env({"GOOS": goos, "GOARCH": goarch, "CGO_ENABLED": "0"}),
-    )
+    args = ["build", "-o", str(output), str(package)]
+    TOOL.run(args, cwd=cwd, env=_env({"GOOS": goos, "GOARCH": goarch, "CGO_ENABLED": "0"}))
 
 
 def lint(*, cwd: Path | None = None) -> None:

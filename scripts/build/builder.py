@@ -1,10 +1,10 @@
-"""构建单个目标：元数据 → go build → 产物实体。
+#!/usr/bin/env python3
+# -*- coding: UTF-8 -*-
 
-不负责版本号来源、目标解析与目录布局策略，那些由入口决定；这里只保证
-"给定目标与版本，产出一个可校验的 exe"。
+"""
+构建单个目标
 """
 
-from __future__ import annotations
 
 from pathlib import Path
 
@@ -13,7 +13,7 @@ from cli import go
 from common import constant, support
 from common.entity.artifact import Artifact
 from common.enums.os import OS
-from common.logger import log
+from common.logger import info
 from common.support import Target
 from common.utils import human_size
 
@@ -23,8 +23,6 @@ def build(
     *,
     version: str,
     out_dir: Path,
-    cwd: Path = constant.ROOT,
-    build_info: metadata.BuildInfo | None = None,
 ) -> Artifact:
     """构建单个目标并返回产物实体（含 sha256 与体积）。
 
@@ -39,7 +37,7 @@ def build(
     info = build_info or metadata.BuildInfo.collect(version, cwd=cwd)
     output = packager.output_path(out_dir, version, target)
 
-    log("INFO", f"构建 {target.slug}: {output.name}")
+    info(f"构建 {target.slug}: {output.name}")
     go.build(
         package=constant.ENTRY_PACKAGE,
         output=output,

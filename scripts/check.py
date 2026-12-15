@@ -36,7 +36,7 @@ def _run(label: str, argv: Sequence[str]) -> None:
 
 
 def _check_gofmt() -> None:
-    dirty = go.gofmt_list(list(GO_DIRS), cwd=constant.ROOT)
+    dirty = go.format(list(GO_DIRS), cwd=constant.ROOT)
     if dirty:
         raise RuntimeError("以下文件的 gofmt 格式不符：\n" + "\n".join(f"  {name}" for name in dirty))
 

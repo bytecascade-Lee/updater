@@ -45,3 +45,6 @@ Desktop.ini
 .venv/
 .ruff_cache/
 .basedpyright/
+
+# codegen
+/resources/gen/
