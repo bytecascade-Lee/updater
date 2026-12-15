@@ -17,6 +17,27 @@ const RESET: &str = "\x1b[0m";
 /// 元信息的灰暗色
 const DIM: &str = "\x1b[2m";
 
+/// 格式化捕获子进程输出的一行：时间戳、级别与正文
+///
+/// 与普通日志行同为定长 ISO 8601 时间戳 + `[LEVEL]`，但不附带线程、目标与位置。
+pub fn format_capture_line(level: LogLevel, message: &str, ansi: bool) -> String {
+    let mut line = ISO8601(&Timestamp::now()).to_string();
+    line.push(' ');
+    let tag = format!("[{}]", level.name());
+    let padded = format!("{tag:<10}");
+    if ansi {
+        line.push_str(level.color());
+        line.push_str(&padded);
+        line.push_str(RESET);
+    } else {
+        line.push_str(&padded);
+    }
+    line.push(' ');
+    line.push_str(message);
+    line.push('\n');
+    line
+}
+
 /// 日志时间戳
 pub struct Timer;
 

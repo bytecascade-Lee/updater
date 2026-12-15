@@ -239,19 +239,19 @@ mod tests {
     /// launch.lifecycle 捕获输出的默认值、显式值与非法枚举
     #[test]
     fn capture_fields() {
-        let cfg = load_lifecycle(r#"{ "stayAlive": -1, "captureOutput": true }"#).unwrap();
+        let cfg = load_lifecycle(r#"{ "stay_alive": -1, "capture_output": true }"#).unwrap();
         assert_eq!(cfg.launch.lifecycle.capture_format, CaptureFormat::Log);
         assert!(cfg.launch.lifecycle.capture_to_file);
 
         let cfg = load_lifecycle(
-            r#"{ "stayAlive": -1, "captureOutput": true, "captureFormat": "raw", "captureToFile": false }"#,
+            r#"{ "stay_alive": -1, "capture_output": true, "capture_format": "raw", "capture_to_file": false }"#,
         )
         .unwrap();
         assert_eq!(cfg.launch.lifecycle.capture_format, CaptureFormat::Raw);
         assert!(!cfg.launch.lifecycle.capture_to_file);
 
         expect_err(
-            load_lifecycle(r#"{ "captureFormat": "nested" }"#),
+            load_lifecycle(r#"{ "capture_format": "nested" }"#),
             "解析配置失败",
         );
     }
@@ -275,9 +275,9 @@ mod tests {
             r#"{{
 "version": 4,
 "wait": {{ "timeout": 0, "interval": 0 }},
-"update": {{ "source": "C:/src", "target": "C:/app", "cleanBeforeCopy": false }},
-"launch": {{ "execution": {{ "path": "C:/app/app.exe" }}, "lifecycle": {{ "captureToFile": false }} }},
-"rollback": {{ "maxAttempts": 3 }}
+"update": {{ "source": "C:/src", "target": "C:/app", "clean_before_copy": false }},
+"launch": {{ "execution": {{ "path": "C:/app/app.exe" }}, "lifecycle": {{ "capture_to_file": false }} }},
+"rollback": {{ "max_attempts": 3 }}
 }}"#
         );
         let cfg = parse_body(&body).unwrap();
@@ -292,10 +292,10 @@ mod tests {
 "version": 4,
 "update": {{ "source": "C:/src", "target": "C:/app" }},
 "launch": {{ "execution": {{ "path": "C:/app/app.exe" }} }},
-"rollback": {{ "maxAttempts": 0 }}
+"rollback": {{ "max_attempts": 0 }}
 }}"#
         );
-        expect_err(parse_body(&body), "rollback.maxAttempts");
+        expect_err(parse_body(&body), "rollback.max_attempts");
     }
 
     /// 严格解析：未知字段直接报错；`$schema` 必须放行
@@ -393,9 +393,9 @@ mod tests {
         );
         expect_err(
             parse_body(
-                r#"{ "version": 4, "update": { "source": "C:/src", "target": "C:/app" }, "launch": { "execution": { "path": "C:/app/app.exe" } }, "rollback": { "fallbackExecutable": "app.exe" } }"#,
+                r#"{ "version": 4, "update": { "source": "C:/src", "target": "C:/app" }, "launch": { "execution": { "path": "C:/app/app.exe" } }, "rollback": { "fallback_executable": "app.exe" } }"#,
             ),
-            "rollback.fallbackExecutable 必须是绝对路径",
+            "rollback.fallback_executable 必须是绝对路径",
         );
     }
 
@@ -407,7 +407,7 @@ mod tests {
 "runtime": { "log": { "file": "" } },
 "update": { "source": "C:/src", "target": "C:/app", "backup": { "location": "" } },
 "launch": { "execution": { "path": "C:/app/app.exe" }, "context": { "workspace": null } },
-"rollback": { "fallbackExecutable": "" }
+"rollback": { "fallback_executable": "" }
 }"#;
         let cfg = parse_body(body).unwrap();
         assert_eq!(cfg.runtime.log.file, None);

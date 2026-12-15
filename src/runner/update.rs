@@ -1,0 +1,433 @@
+//! update 阶段：自检警报 → 备份 → 清理 → 拷贝（顺序不可颠倒）
+
+use crate::config::Update;
+use crate::util::path::{is_inside, normalize, path_in_set};
+use anyhow::{Context, Result, bail};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// 执行更新阶段，返回实际使用的备份目录（备份未启用时 `None`）
+pub(crate) fn execute(update: &Update, log_file: Option<&Path>) -> Result<Option<PathBuf>> {
+    tracing::info!(
+        "update stage started: source={} target={} clean_before_copy={} backup_enabled={}",
+        update.source.display(),
+        update.target.display(),
+        update.clean_before_copy,
+        update.backup.enabled
+    );
+    let self_path = std::env::current_exe().ok();
+
+    // 1. 自检：updater 自身 / 日志文件位于 target 内时仅记录警告，不阻塞流程
+    if let Some(self_path) = &self_path
+        && is_inside(self_path, &update.target)
+    {
+        tracing::warn!(
+            "updater executable {} is inside target {}; it will be skipped in backup and clean",
+            self_path.display(),
+            update.target.display()
+        );
+    }
+    if let Some(log_file) = log_file
+        && is_inside(log_file, &update.target)
+    {
+        tracing::warn!(
+            "updater log file {} is inside target {}; it will be skipped in backup and clean",
+            log_file.display(),
+            update.target.display()
+        );
+    }
+
+    // 2. 备份
+    let backup_location = if update.backup.enabled {
+        let location = match &update.backup.location {
+            Some(location) => location.clone(),
+            None => {
+                let location = default_backup_location(&update.target);
+                tracing::info!("backup location not set, using {}", location.display());
+                location
+            }
+        };
+        let mut exclude = update.backup.exclude.clone();
+        if let Some(self_path) = &self_path {
+            exclude.push(self_path.clone());
+        }
+        if let Some(log_file) = log_file {
+            exclude.push(log_file.to_path_buf());
+        }
+        tracing::info!(
+            "backing up {} -> {}",
+            update.target.display(),
+            location.display()
+        );
+        copy_dir(&update.target, &location, &exclude).with_context(|| {
+            format!(
+                "backup {} -> {}",
+                update.target.display(),
+                location.display()
+            )
+        })?;
+        tracing::info!(
+            "backup completed: {} -> {}",
+            update.target.display(),
+            location.display()
+        );
+        Some(location)
+    } else {
+        None
+    };
+
+    // 3. 清理
+    if update.clean_before_copy {
+        tracing::info!(
+            "cleaning {} (preserving {} entries)",
+            update.target.display(),
+            update.preserve.len()
+        );
+        clean_target(
+            &update.target,
+            &update.preserve,
+            self_path.as_deref(),
+            log_file,
+        )
+        .with_context(|| format!("clean {}", update.target.display()))?;
+        tracing::info!("clean completed: {}", update.target.display());
+    }
+
+    // 4. 拷贝
+    tracing::info!(
+        "copying {} -> {}",
+        update.source.display(),
+        update.target.display()
+    );
+    sync_source_to_target(&update.source, &update.target, &update.preserve, log_file)
+        .with_context(|| {
+            format!(
+                "copy {} -> {}",
+                update.source.display(),
+                update.target.display()
+            )
+        })?;
+    tracing::info!(
+        "copy completed: {} -> {}",
+        update.source.display(),
+        update.target.display()
+    );
+    Ok(backup_location)
+}
+
+/// 删除本次备份目录（best-effort）
+///
+/// 仅在 launch 阶段成功返回之后调用；失败只记警告、不影响成功结论。
+pub(crate) fn cleanup_backup(update: &Update, backup: Option<&Path>) {
+    let Some(backup) = backup else {
+        return;
+    };
+    if backup.parent().is_none_or(|parent| parent == backup) {
+        tracing::warn!(
+            "skip backup cleanup: {} looks like a volume root",
+            backup.display()
+        );
+        return;
+    }
+    if is_inside(&update.target, backup) {
+        tracing::warn!(
+            "skip backup cleanup: {} contains update.target {}",
+            backup.display(),
+            update.target.display()
+        );
+        return;
+    }
+    if fs::metadata(backup).is_err() {
+        tracing::info!(
+            "backup cleanup skipped: {} is not accessible",
+            backup.display()
+        );
+        return;
+    }
+    match fs::remove_dir_all(backup) {
+        Ok(()) => tracing::info!("backup cleanup completed: {} removed", backup.display()),
+        Err(error) => tracing::warn!("backup cleanup failed for {}: {error}", backup.display()),
+    }
+}
+
+/// 未指定备份落点时的默认位置：`<target 父目录>/<target 名>.bak-<本地时间戳>`
+fn default_backup_location(target: &Path) -> PathBuf {
+    let parent = target
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let base = target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "target".to_owned());
+    let stamp = jiff::Timestamp::now()
+        .strftime("%Y%m%d%H%M%S")
+        .to_string();
+    parent.join(format!("{base}.bak-{stamp}"))
+}
+
+/// 递归复制 `src` 到 `dst`；命中 `exclude` 的路径被跳过（目录整树跳过）
+pub(crate) fn copy_dir(src: &Path, dst: &Path, exclude: &[PathBuf]) -> Result<()> {
+    let metadata = fs::metadata(src).with_context(|| format!("读取 {}", src.display()))?;
+    if path_in_set(src, exclude) {
+        return Ok(());
+    }
+    if metadata.is_dir() {
+        fs::create_dir_all(dst).with_context(|| format!("创建目录 {}", dst.display()))?;
+        for entry in fs::read_dir(src).with_context(|| format!("读取目录 {}", src.display()))? {
+            let entry = entry.with_context(|| format!("读取目录项 {}", src.display()))?;
+            let path = entry.path();
+            if path_in_set(&path, exclude) {
+                continue;
+            }
+            let target = dst.join(entry.file_name());
+            let file_type = entry
+                .file_type()
+                .with_context(|| format!("读取文件类型 {}", path.display()))?;
+            if file_type.is_dir() {
+                copy_dir(&path, &target, exclude)?;
+            } else {
+                copy_file(&path, &target)?;
+            }
+        }
+        Ok(())
+    } else {
+        copy_file(src, dst)
+    }
+}
+
+fn copy_file(src: &Path, dst: &Path) -> Result<()> {
+    if let Some(parent) = dst.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).with_context(|| format!("创建目录 {}", parent.display()))?;
+    }
+    fs::copy(src, dst).with_context(|| format!("复制 {} -> {}", src.display(), dst.display()))?;
+    Ok(())
+}
+
+fn clean_target(
+    target: &Path,
+    preserve: &[PathBuf],
+    self_path: Option<&Path>,
+    log_file: Option<&Path>,
+) -> Result<()> {
+    let self_norm = self_path.map(normalize);
+    let log_norm = log_file.map(normalize);
+    remove_tree(target, preserve, self_norm.as_deref(), log_norm.as_deref())
+}
+
+/// 递归删除 `dir` 下的内容；命中保留集合、updater 自身或日志文件的路径不删除
+/// （目录保留整树）。`dir` 自身不删除；仅当被清空后由父级删除。
+fn remove_tree(
+    dir: &Path,
+    preserve: &[PathBuf],
+    self_norm: Option<&str>,
+    log_norm: Option<&str>,
+) -> Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).with_context(|| format!("读取目录 {}", dir.display())),
+    };
+    for entry in entries {
+        let entry = entry.with_context(|| format!("读取目录项 {}", dir.display()))?;
+        let path = entry.path();
+        let norm = normalize(&path);
+        if self_norm == Some(norm.as_str())
+            || path_in_set(&path, preserve)
+            || log_norm == Some(norm.as_str())
+        {
+            continue;
+        }
+        let file_type = entry
+            .file_type()
+            .with_context(|| format!("读取文件类型 {}", path.display()))?;
+        if file_type.is_dir() {
+            remove_tree(&path, preserve, self_norm, log_norm)?;
+            let empty = fs::read_dir(&path)
+                .with_context(|| format!("读取目录 {}", path.display()))?
+                .next()
+                .is_none();
+            if empty {
+                fs::remove_dir(&path).with_context(|| format!("删除目录 {}", path.display()))?;
+            }
+        } else {
+            fs::remove_file(&path).with_context(|| format!("删除文件 {}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// 将 source 同步到 target；目标路径命中 preserve 且已存在时跳过写入，
+/// 命中 updater 日志文件的路径不写入。
+fn sync_source_to_target(
+    source: &Path,
+    target: &Path,
+    preserve: &[PathBuf],
+    log_file: Option<&Path>,
+) -> Result<()> {
+    let log_norm = log_file.map(normalize);
+    sync_dir(source, target, preserve, log_norm.as_deref())
+}
+
+fn sync_dir(
+    source: &Path,
+    target: &Path,
+    preserve: &[PathBuf],
+    log_norm: Option<&str>,
+) -> Result<()> {
+    let metadata = fs::metadata(source).with_context(|| format!("读取 {}", source.display()))?;
+    if !metadata.is_dir() {
+        bail!("update.source {} 不是目录", source.display());
+    }
+    fs::create_dir_all(target).with_context(|| format!("创建目录 {}", target.display()))?;
+    for entry in fs::read_dir(source).with_context(|| format!("读取目录 {}", source.display()))? {
+        let entry = entry.with_context(|| format!("读取目录项 {}", source.display()))?;
+        let source_path = entry.path();
+        let target_path = target.join(entry.file_name());
+        let file_type = entry
+            .file_type()
+            .with_context(|| format!("读取文件类型 {}", source_path.display()))?;
+        if file_type.is_dir() {
+            sync_dir(&source_path, &target_path, preserve, log_norm)?;
+            continue;
+        }
+        let target_norm = normalize(&target_path);
+        if log_norm == Some(target_norm.as_str()) {
+            tracing::warn!(
+                "skip writing {}: it is the updater log file",
+                target_path.display()
+            );
+            continue;
+        }
+        if path_in_set(&target_path, preserve) && target_path.exists() {
+            tracing::warn!(
+                "skip writing {}: preserved and already exists",
+                target_path.display()
+            );
+            continue;
+        }
+        copy_file(&source_path, &target_path)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::paths::TEST_DATA_PATH;
+    use crate::config::{Backup, Update};
+
+    fn scratch(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let root = std::path::PathBuf::from(TEST_DATA_PATH)
+            .join(format!("updater-update-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let dir = root.join("x");
+        (root, dir)
+    }
+
+    fn update(source: &Path, target: &Path) -> Update {
+        Update {
+            source: source.to_path_buf(),
+            target: target.to_path_buf(),
+            preserve: Vec::new(),
+            clean_before_copy: true,
+            backup: Backup::default(),
+        }
+    }
+
+    /// 备份 → 清理 → 拷贝顺序与隐式跳过（日志文件 / 排除集合 / 保留集合）
+    #[test]
+    fn execute_backs_up_cleans_and_copies() {
+        let root = scratch("execute").0;
+        let source = root.join("src");
+        let target = root.join("app");
+        let backup = root.join("backup");
+        fs::create_dir_all(source.join("temp")).unwrap();
+        fs::create_dir_all(target.join("temp")).unwrap();
+        fs::write(source.join("app.exe"), "new").unwrap();
+        fs::write(source.join("temp/new.txt"), "new temp").unwrap();
+        fs::write(source.join("updater.log"), "source log").unwrap();
+        fs::write(target.join("app.exe"), "old").unwrap();
+        fs::write(target.join("keep.txt"), "keep").unwrap();
+        fs::write(target.join("temp/old.txt"), "old temp").unwrap();
+        fs::write(target.join("updater.log"), "live log").unwrap();
+
+        let mut config = update(&source, &target);
+        config.preserve = vec![target.join("temp")];
+        config.backup = Backup {
+            enabled: true,
+            location: Some(backup.clone()),
+            exclude: vec![target.join("temp")],
+            cleanup_on_success: false,
+        };
+        let log_file = target.join("updater.log");
+
+        let location = execute(&config, Some(&log_file)).unwrap().unwrap();
+        assert_eq!(location, backup);
+        assert_eq!(fs::read_to_string(backup.join("app.exe")).unwrap(), "old");
+        assert_eq!(fs::read_to_string(backup.join("keep.txt")).unwrap(), "keep");
+        assert!(!backup.join("temp").exists(), "排除集合应跳过整个子树");
+        assert!(
+            !backup.join("updater.log").exists(),
+            "运行中的更新器日志文件应被隐式排除"
+        );
+
+        assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "new");
+        assert!(!target.join("keep.txt").exists(), "未保留的旧文件应被清理");
+        assert_eq!(fs::read_to_string(target.join("temp/old.txt")).unwrap(), "old temp");
+        assert_eq!(fs::read_to_string(target.join("temp/new.txt")).unwrap(), "new temp");
+        assert_eq!(fs::read_to_string(target.join("updater.log")).unwrap(), "live log");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// update.backup.location 省略时自动生成；cleanup_backup 删除其树
+    #[test]
+    fn default_backup_location_and_cleanup() {
+        let root = scratch("cleanup").0;
+        let source = root.join("src");
+        let target = root.join("app");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::write(source.join("a.txt"), "new").unwrap();
+        fs::write(target.join("a.txt"), "old").unwrap();
+        let mut config = update(&source, &target);
+        config.backup = Backup {
+            enabled: true,
+            location: None,
+            exclude: Vec::new(),
+            cleanup_on_success: true,
+        };
+
+        let backup = execute(&config, None).unwrap().unwrap();
+        assert!(backup.exists());
+        cleanup_backup(&config, Some(&backup));
+        assert!(!backup.exists());
+        assert!(target.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// cleanup 拒绝删除 target 自身与其祖先
+    #[test]
+    fn cleanup_refuses_ancestor_and_target() {
+        let root = scratch("ancestor").0;
+        let target = root.join("app");
+        fs::create_dir_all(&target).unwrap();
+        let mut config = update(&root.join("src"), &target);
+
+        cleanup_backup(&config, Some(&root));
+        assert!(target.exists(), "祖先目录不能被删");
+
+        cleanup_backup(&config, Some(&target));
+        assert!(target.exists(), "target 自身不能被删");
+
+        // 空备份位置与不存在的备份都静默跳过
+        cleanup_backup(&config, None);
+        config.backup.location = None;
+        cleanup_backup(&config, Some(&root.join("missing")));
+        let _ = fs::remove_dir_all(root);
+    }
+}

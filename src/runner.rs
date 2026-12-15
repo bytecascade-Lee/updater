@@ -1,0 +1,233 @@
+//! 更新流程编排：wait → update → launch →（可选 rollback）
+//!
+//! 退出码：0 成功；2 wait 失败；3 update 失败；4 launch 失败（含回滚成功）；
+//! 5 rollback 失败。
+//!
+//! 备份清理（`update.backup.cleanup_on_success`）绑定在 launch 阶段成功返回之后：
+//! 只要 launch 仍可能失败回滚，备份就必须保留。
+
+mod launch;
+mod rollback;
+mod update;
+mod wait;
+
+use crate::config::Config;
+use crate::logger;
+use std::path::PathBuf;
+
+pub const EXIT_OK: u8 = 0;
+pub const EXIT_WAIT_FAILED: u8 = 2;
+pub const EXIT_UPDATE_FAILED: u8 = 3;
+pub const EXIT_LAUNCH_FAILED: u8 = 4;
+pub const EXIT_ROLLBACK_FAILED: u8 = 5;
+
+/// 按序执行更新流程并返回进程退出码
+pub fn run(config: &Config) -> u8 {
+    // 日志实际落盘文件优先（目录写法会被 logger 解析成具体文件名），退回配置值
+    let log_file = logger::file_path()
+        .map(PathBuf::from)
+        .or_else(|| config.runtime.log.file.clone());
+
+    if let Err(error) = wait::wait_for_exit(&config.wait) {
+        tracing::error!("wait stage failed: {error:#}");
+        return EXIT_WAIT_FAILED;
+    }
+
+    let backup = match update::execute(&config.update, log_file.as_deref()) {
+        Ok(backup) => backup,
+        Err(error) => {
+            tracing::error!("update stage failed: {error:#}");
+            return EXIT_UPDATE_FAILED;
+        }
+    };
+
+    if let Err(error) = launch::execute(&config.launch) {
+        tracing::error!("launch stage failed: {error:#}");
+        if config.rollback.enabled && config.update.backup.enabled {
+            tracing::warn!("launch failed; attempting rollback");
+            if let Err(error) = rollback::execute(config, backup.as_deref()) {
+                tracing::error!("rollback stage failed: {error:#}");
+                return EXIT_ROLLBACK_FAILED;
+            }
+            tracing::warn!("rollback completed; new process was not started");
+            return EXIT_LAUNCH_FAILED;
+        }
+        return EXIT_LAUNCH_FAILED;
+    }
+
+    if config.update.backup.enabled && config.update.backup.cleanup_on_success {
+        update::cleanup_backup(&config.update, backup.as_deref());
+    }
+
+    tracing::info!("updater finished successfully");
+    EXIT_OK
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::paths::TEST_DATA_PATH;
+    use crate::config::{
+        Backup, Config, Context, Execution, ExecutionMode, Launch, Lifecycle, Rollback, Runtime,
+        Update, Wait, DEFAULT_WAIT_TIMEOUT,
+    };
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = PathBuf::from(TEST_DATA_PATH)
+            .join(format!("updater-runner-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn cmd_exe() -> PathBuf {
+        std::env::var_os("ComSpec")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"))
+    }
+
+    /// 用 `cmd.ex` 作为可执行目标
+    fn cmd_execution() -> Execution {
+        Execution {
+            mode: ExecutionMode::Direct,
+            path: cmd_exe(),
+            interpreter: Vec::new(),
+        }
+    }
+
+    fn launch(execution: Execution, args: Vec<String>, stay_alive: i64) -> Launch {
+        Launch {
+            execution,
+            context: Context {
+                workspace: None,
+                args,
+                env: Default::default(),
+            },
+            lifecycle: Lifecycle {
+                stay_alive,
+                ..Lifecycle::default()
+            },
+        }
+    }
+
+    fn base_config(root: &Path) -> Config {
+        let source = root.join("src");
+        let target = root.join("app");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::write(source.join("app.txt"), "new").unwrap();
+        fs::write(target.join("app.txt"), "old").unwrap();
+        Config {
+            schema: String::new(),
+            version: 4,
+            runtime: Runtime::default(),
+            wait: Wait {
+                pids: Vec::new(),
+                timeout: DEFAULT_WAIT_TIMEOUT,
+                force_kill: false,
+                interval: 250,
+            },
+            update: Update {
+                source,
+                target,
+                preserve: Vec::new(),
+                clean_before_copy: true,
+                backup: Backup {
+                    enabled: true,
+                    location: Some(root.join("backup")),
+                    exclude: Vec::new(),
+                    cleanup_on_success: true,
+                },
+            },
+            launch: launch(cmd_execution(), vec!["/c".into(), "exit 0".into()], 0),
+            rollback: Rollback::default(),
+        }
+    }
+
+    /// 成功路径：更新 → 启动 → 备份清理
+    #[test]
+    fn successful_run_cleans_backup() {
+        let root = scratch("ok");
+        let config = base_config(&root);
+
+        assert_eq!(run(&config), EXIT_OK);
+        assert_eq!(fs::read_to_string(config.update.target.join("app.txt")).unwrap(), "new");
+        assert!(!root.join("backup").exists(), "成功后应清理备份");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// wait 失败返回 2，且不进入 update
+    #[test]
+    fn wait_failure_returns_2() {
+        let root = scratch("waitfail");
+        let mut config = base_config(&root);
+        config.wait.pids = vec![std::process::id()];
+        config.wait.timeout = 0;
+        config.wait.force_kill = false;
+
+        assert_eq!(run(&config), EXIT_WAIT_FAILED);
+        assert_eq!(fs::read_to_string(config.update.target.join("app.txt")).unwrap(), "old");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// update 失败返回 3
+    #[test]
+    fn update_failure_returns_3() {
+        let root = scratch("updatefail");
+        let mut config = base_config(&root);
+        config.update.source = root.join("missing");
+
+        assert_eq!(run(&config), EXIT_UPDATE_FAILED);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// launch 失败且未启用回滚返回 4，备份保留
+    #[test]
+    fn launch_failure_without_rollback_returns_4() {
+        let root = scratch("launchfail");
+        let mut config = base_config(&root);
+        config.launch = launch(cmd_execution(), vec!["/c".into(), "exit 1".into()], -1);
+
+        assert_eq!(run(&config), EXIT_LAUNCH_FAILED);
+        assert_eq!(fs::read_to_string(config.update.target.join("app.txt")).unwrap(), "new");
+        assert!(root.join("backup").exists(), "launch 失败不应清理备份");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// launch 失败且启用回滚：还原备份后返回 4
+    #[test]
+    fn launch_failure_with_rollback_returns_4() {
+        let root = scratch("rollbackok");
+        let mut config = base_config(&root);
+        config.launch = launch(cmd_execution(), vec!["/c".into(), "exit 1".into()], -1);
+        config.rollback = Rollback {
+            enabled: true,
+            fallback_executable: None,
+            max_attempts: 1,
+        };
+
+        assert_eq!(run(&config), EXIT_LAUNCH_FAILED);
+        assert_eq!(fs::read_to_string(config.update.target.join("app.txt")).unwrap(), "old");
+        assert!(root.join("backup").exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// 回滚阶段自身失败返回 5
+    #[test]
+    fn rollback_failure_returns_5() {
+        let root = scratch("rollbackfail");
+        let mut config = base_config(&root);
+        config.launch = launch(cmd_execution(), vec!["/c".into(), "exit 1".into()], -1);
+        config.rollback = Rollback {
+            enabled: true,
+            fallback_executable: Some(root.join("does-not-exist.exe")),
+            max_attempts: 1,
+        };
+
+        assert_eq!(run(&config), EXIT_ROLLBACK_FAILED);
+        let _ = fs::remove_dir_all(root);
+    }
+
+}

@@ -5,20 +5,22 @@
 //! - 位置是目录：在该目录下按当前时间自动生成 `updater-YYYYMMDD-HHMMSS-mmm.log`
 //! - 位置是文件：直接追加写入
 
+pub mod capture;
 pub mod format;
 pub mod level;
 
+pub use capture::{Options as CaptureOptions, Writer as CaptureWriter};
 pub use level::LogLevel;
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::console;
 use tracing_subscriber::Layer;
-use tracing_subscriber::fmt::layer;
+use tracing_subscriber::fmt::{MakeWriter, layer};
 use tracing_subscriber::layer::SubscriberExt;
 
 /// 日志初始化配置。
@@ -61,21 +63,87 @@ impl std::error::Error for InitError {
     }
 }
 
+/// 捕获子进程输出时的控制台目标
+#[derive(Clone)]
+pub(crate) struct ConsoleSink {
+    pub(crate) out: Arc<Mutex<Box<dyn Write + Send>>>,
+    pub(crate) level: LogLevel,
+    pub(crate) ansi: bool,
+}
+
+/// 捕获子进程输出时的投递目标（初始化后固定）
+#[derive(Clone, Default)]
+pub(crate) struct CaptureTarget {
+    pub(crate) console: Option<ConsoleSink>,
+    pub(crate) file: Option<Arc<Mutex<File>>>,
+}
+
+/// 日志初始化后的运行期状态（供捕获写入器与 runner 使用）
+struct Runtime {
+    capture: CaptureTarget,
+    file_path: Option<PathBuf>,
+}
+
+static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+
+/// 串行写入共享日志文件（tracing 层与捕获写入器共用同一句柄）
+#[derive(Clone)]
+struct FileSink(Arc<Mutex<File>>);
+
+impl Write for FileSink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.lock().unwrap().flush()
+    }
+}
+
+impl<'a> MakeWriter<'a> for FileSink {
+    type Writer = FileSink;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
 /// 初始化全局日志订阅器。
 ///
 /// 控制台一路在 `console::caps()` 没有可用输出通道时自动关闭；
 /// 文件一路在 `file_level` 为 `Off` 或 `file_location` 为 `None` 时自动关闭（不创建文件）。
 pub fn init(config: &Config) -> Result<(), InitError> {
-    let subscriber = build(config, console::caps())?;
-    tracing::subscriber::set_global_default(subscriber).map_err(InitError::Install)
+    let (subscriber, runtime) = build(config, console::caps())?;
+    tracing::subscriber::set_global_default(subscriber).map_err(InitError::Install)?;
+    let _ = RUNTIME.set(runtime);
+    Ok(())
 }
 
-/// 构建订阅器；与 [`init`] 分离以便测试。
+/// 实际打开的日志文件路径；未启用文件一路时为 `None`
+pub fn file_path() -> Option<&'static Path> {
+    RUNTIME
+        .get()
+        .and_then(|runtime| runtime.file_path.as_deref())
+}
+
+/// 创建子进程输出捕获写入器
+///
+/// 未初始化日志时所有输出直接丢弃（与未初始化日志的普通日志函数一致）。
+pub fn capture_writer(options: CaptureOptions) -> CaptureWriter {
+    let target = RUNTIME
+        .get()
+        .map(|runtime| runtime.capture.clone())
+        .unwrap_or_default();
+    capture::Writer::new(options, target)
+}
+
+/// 构建订阅器与运行期状态；与 [`init`] 分离以便测试。
 fn build(
     config: &Config,
     caps: console::Caps,
-) -> Result<impl tracing::Subscriber + use < >, InitError> {
-    let console_layer = (caps.output && config.console_level != LogLevel::Off).then(|| {
+) -> Result<(impl tracing::Subscriber + use<>, Runtime), InitError> {
+    let console_enabled = caps.output && config.console_level != LogLevel::Off;
+    let console_layer = console_enabled.then(|| {
         layer()
             .event_format(format::LogFormat)
             .with_ansi(caps.ansi)
@@ -83,23 +151,44 @@ fn build(
             .with_filter(config.console_level.filter())
     });
 
+    let mut file_path = None;
+    let mut file_handle = None;
     let file_layer = match (config.file_location.as_deref(), config.file_level) {
         (Some(location), level) if level != LogLevel::Off => {
-            let (_path, file) = prepare_file(location)?;
+            let (path, file) = prepare_file(location)?;
+            let handle = Arc::new(Mutex::new(file));
+            file_path = Some(path);
+            file_handle = Some(handle.clone());
             Some(
                 layer()
                     .event_format(format::LogFormat)
                     .with_ansi(false)
-                    .with_writer(Mutex::new(file))
+                    .with_writer(FileSink(handle))
                     .with_filter(level.filter()),
             )
         }
         _ => None,
     };
 
-    Ok(tracing_subscriber::registry()
+    let capture = CaptureTarget {
+        console: console_enabled.then(|| ConsoleSink {
+            out: Arc::new(Mutex::new(Box::new(io::stdout()))),
+            level: config.console_level,
+            ansi: caps.ansi,
+        }),
+        file: file_handle,
+    };
+
+    let subscriber = tracing_subscriber::registry()
         .with(file_layer)
-        .with(console_layer))
+        .with(console_layer);
+    Ok((
+        subscriber,
+        Runtime {
+            capture,
+            file_path,
+        },
+    ))
 }
 
 /// 解析位置并打开日志文件，返回实际写入的文件路径与句柄。
@@ -246,7 +335,7 @@ mod tests {
             file_level: LogLevel::Info,
             file_location: Some(location.clone()),
         };
-        let subscriber = build(&config, console::Caps::SILENT).unwrap();
+        let (subscriber, _runtime) = build(&config, console::Caps::SILENT).unwrap();
         let dispatch = tracing::Dispatch::new(subscriber);
         tracing::dispatcher::with_default(&dispatch, || {
             tracing::info!("visible-line");
@@ -269,7 +358,7 @@ mod tests {
             file_level: LogLevel::Off,
             file_location: Some(location.clone()),
         };
-        let _subscriber = build(&config, console::Caps::SILENT).unwrap();
+        let _built = build(&config, console::Caps::SILENT).unwrap();
 
         assert!(!location.exists(), "关闭的文件级别不应创建日志文件");
         let _ = fs::remove_dir_all(dir);
