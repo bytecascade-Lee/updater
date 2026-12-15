@@ -3,6 +3,7 @@
 pub mod app_info;
 pub mod cli;
 pub mod common;
+pub mod config;
 pub mod console;
 pub mod logger;
 pub mod util;
