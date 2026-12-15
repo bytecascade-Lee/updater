@@ -1,6 +1,7 @@
 //! update 阶段：自检警报 → 备份 → 清理 → 拷贝（顺序不可颠倒）
 
 use crate::config::Update;
+use crate::progress::Progress;
 use crate::util::path::{is_inside, normalize, path_in_set};
 use anyhow::{Context, Result, bail};
 use std::fs;
@@ -8,7 +9,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// 执行更新阶段，返回实际使用的备份目录（备份未启用时 `None`）
-pub(crate) fn execute(update: &Update, log_file: Option<&Path>) -> Result<Option<PathBuf>> {
+pub(crate) fn execute(
+    update: &Update,
+    log_file: Option<&Path>,
+    progress: &Progress,
+) -> Result<Option<PathBuf>> {
     tracing::info!(
         "update stage started: source={} target={} clean_before_copy={} backup_enabled={}",
         update.source.display(),
@@ -60,6 +65,11 @@ pub(crate) fn execute(update: &Update, log_file: Option<&Path>) -> Result<Option
             update.target.display(),
             location.display()
         );
+        progress.update(format!(
+            "[update] backing up {} -> {}",
+            update.target.display(),
+            location.display()
+        ));
         copy_dir(&update.target, &location, &exclude).with_context(|| {
             format!(
                 "backup {} -> {}",
@@ -72,6 +82,10 @@ pub(crate) fn execute(update: &Update, log_file: Option<&Path>) -> Result<Option
             update.target.display(),
             location.display()
         );
+        progress.update(format!(
+            "[update] backup done: {}",
+            base_name(&location)
+        ));
         Some(location)
     } else {
         None
@@ -84,6 +98,11 @@ pub(crate) fn execute(update: &Update, log_file: Option<&Path>) -> Result<Option
             update.target.display(),
             update.preserve.len()
         );
+        progress.update(format!(
+            "[update] cleaning {} (preserving {} entries)",
+            update.target.display(),
+            update.preserve.len()
+        ));
         clean_target(
             &update.target,
             &update.preserve,
@@ -100,6 +119,11 @@ pub(crate) fn execute(update: &Update, log_file: Option<&Path>) -> Result<Option
         update.source.display(),
         update.target.display()
     );
+    progress.update(format!(
+        "[update] copying {} -> {}",
+        update.source.display(),
+        update.target.display()
+    ));
     sync_source_to_target(&update.source, &update.target, &update.preserve, log_file)
         .with_context(|| {
             format!(
@@ -119,7 +143,7 @@ pub(crate) fn execute(update: &Update, log_file: Option<&Path>) -> Result<Option
 /// 删除本次备份目录（best-effort）
 ///
 /// 仅在 launch 阶段成功返回之后调用；失败只记警告、不影响成功结论。
-pub(crate) fn cleanup_backup(update: &Update, backup: Option<&Path>) {
+pub(crate) fn cleanup_backup(update: &Update, backup: Option<&Path>, progress: &Progress) {
     let Some(backup) = backup else {
         return;
     };
@@ -145,10 +169,29 @@ pub(crate) fn cleanup_backup(update: &Update, backup: Option<&Path>) {
         );
         return;
     }
+    progress.update(format!("[cleanup] removing backup {}", backup.display()));
     match fs::remove_dir_all(backup) {
-        Ok(()) => tracing::info!("backup cleanup completed: {} removed", backup.display()),
-        Err(error) => tracing::warn!("backup cleanup failed for {}: {error}", backup.display()),
+        Ok(()) => {
+            tracing::info!("backup cleanup completed: {} removed", backup.display());
+            progress.update(format!(
+                "[cleanup] backup removed: {}",
+                base_name(backup)
+            ));
+        }
+        Err(error) => {
+            tracing::warn!("backup cleanup failed for {}: {error}", backup.display());
+            progress.update(format!(
+                "[cleanup] backup removal failed: {}",
+                backup.display()
+            ));
+        }
     }
+}
+
+fn base_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 /// 未指定备份落点时的默认位置：`<target 父目录>/<target 名>.bak-<本地时间戳>`
@@ -319,6 +362,7 @@ mod tests {
     use super::*;
     use crate::common::paths::TEST_DATA_PATH;
     use crate::config::{Backup, Update};
+    use crate::progress::Progress;
 
     fn scratch(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
         let root = std::path::PathBuf::from(TEST_DATA_PATH)
@@ -366,7 +410,9 @@ mod tests {
         };
         let log_file = target.join("updater.log");
 
-        let location = execute(&config, Some(&log_file)).unwrap().unwrap();
+        let location = execute(&config, Some(&log_file), &Progress::new(false))
+            .unwrap()
+            .unwrap();
         assert_eq!(location, backup);
         assert_eq!(fs::read_to_string(backup.join("app.exe")).unwrap(), "old");
         assert_eq!(fs::read_to_string(backup.join("keep.txt")).unwrap(), "keep");
@@ -402,9 +448,11 @@ mod tests {
             cleanup_on_success: true,
         };
 
-        let backup = execute(&config, None).unwrap().unwrap();
+        let backup = execute(&config, None, &Progress::new(false))
+            .unwrap()
+            .unwrap();
         assert!(backup.exists());
-        cleanup_backup(&config, Some(&backup));
+        cleanup_backup(&config, Some(&backup), &Progress::new(false));
         assert!(!backup.exists());
         assert!(target.exists());
         let _ = fs::remove_dir_all(root);
@@ -418,16 +466,20 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         let mut config = update(&root.join("src"), &target);
 
-        cleanup_backup(&config, Some(&root));
+        cleanup_backup(&config, Some(&root), &Progress::new(false));
         assert!(target.exists(), "祖先目录不能被删");
 
-        cleanup_backup(&config, Some(&target));
+        cleanup_backup(&config, Some(&target), &Progress::new(false));
         assert!(target.exists(), "target 自身不能被删");
 
         // 空备份位置与不存在的备份都静默跳过
-        cleanup_backup(&config, None);
+        cleanup_backup(&config, None, &Progress::new(false));
         config.backup.location = None;
-        cleanup_backup(&config, Some(&root.join("missing")));
+        cleanup_backup(
+            &config,
+            Some(&root.join("missing")),
+            &Progress::new(false),
+        );
         let _ = fs::remove_dir_all(root);
     }
 }
