@@ -1,5 +1,8 @@
 //! Tauri 便携版自动更新器
 
+pub mod app_info;
+pub mod cli;
 pub mod common;
 pub mod console;
 pub mod logger;
+pub mod util;
