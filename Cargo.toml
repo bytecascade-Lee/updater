@@ -6,6 +6,11 @@ publish = false
 description = "Tauri 便携版自动更新器"
 license = "MIT"
 
+[dependencies]
+jiff = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt"] }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
