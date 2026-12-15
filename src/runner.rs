@@ -13,6 +13,7 @@ mod wait;
 
 use crate::config::Config;
 use crate::logger;
+use crate::progress::Progress;
 use std::path::PathBuf;
 
 pub const EXIT_OK: u8 = 0;
@@ -22,18 +23,26 @@ pub const EXIT_LAUNCH_FAILED: u8 = 4;
 pub const EXIT_ROLLBACK_FAILED: u8 = 5;
 
 /// 按序执行更新流程并返回进程退出码
-pub fn run(config: &Config) -> u8 {
+///
+/// 无论成功或失败，返回前都会终止进度状态行。
+pub fn run(config: &Config, progress: &Progress) -> u8 {
+    let code = run_inner(config, progress);
+    progress.finish();
+    code
+}
+
+fn run_inner(config: &Config, progress: &Progress) -> u8 {
     // 日志实际落盘文件优先（目录写法会被 logger 解析成具体文件名），退回配置值
     let log_file = logger::file_path()
         .map(PathBuf::from)
         .or_else(|| config.runtime.log.file.clone());
 
-    if let Err(error) = wait::wait_for_exit(&config.wait) {
+    if let Err(error) = wait::wait_for_exit(&config.wait, progress) {
         tracing::error!("wait stage failed: {error:#}");
         return EXIT_WAIT_FAILED;
     }
 
-    let backup = match update::execute(&config.update, log_file.as_deref()) {
+    let backup = match update::execute(&config.update, log_file.as_deref(), progress) {
         Ok(backup) => backup,
         Err(error) => {
             tracing::error!("update stage failed: {error:#}");
@@ -41,11 +50,11 @@ pub fn run(config: &Config) -> u8 {
         }
     };
 
-    if let Err(error) = launch::execute(&config.launch) {
+    if let Err(error) = launch::execute(&config.launch, progress) {
         tracing::error!("launch stage failed: {error:#}");
         if config.rollback.enabled && config.update.backup.enabled {
             tracing::warn!("launch failed; attempting rollback");
-            if let Err(error) = rollback::execute(config, backup.as_deref()) {
+            if let Err(error) = rollback::execute(config, backup.as_deref(), progress) {
                 tracing::error!("rollback stage failed: {error:#}");
                 return EXIT_ROLLBACK_FAILED;
             }
@@ -56,7 +65,7 @@ pub fn run(config: &Config) -> u8 {
     }
 
     if config.update.backup.enabled && config.update.backup.cleanup_on_success {
-        update::cleanup_backup(&config.update, backup.as_deref());
+        update::cleanup_backup(&config.update, backup.as_deref(), progress);
     }
 
     tracing::info!("updater finished successfully");
@@ -152,7 +161,7 @@ mod tests {
         let root = scratch("ok");
         let config = base_config(&root);
 
-        assert_eq!(run(&config), EXIT_OK);
+        assert_eq!(run(&config, &Progress::new(false)), EXIT_OK);
         assert_eq!(fs::read_to_string(config.update.target.join("app.txt")).unwrap(), "new");
         assert!(!root.join("backup").exists(), "成功后应清理备份");
         let _ = fs::remove_dir_all(root);
@@ -167,7 +176,7 @@ mod tests {
         config.wait.timeout = 0;
         config.wait.force_kill = false;
 
-        assert_eq!(run(&config), EXIT_WAIT_FAILED);
+        assert_eq!(run(&config, &Progress::new(false)), EXIT_WAIT_FAILED);
         assert_eq!(fs::read_to_string(config.update.target.join("app.txt")).unwrap(), "old");
         let _ = fs::remove_dir_all(root);
     }
@@ -179,7 +188,7 @@ mod tests {
         let mut config = base_config(&root);
         config.update.source = root.join("missing");
 
-        assert_eq!(run(&config), EXIT_UPDATE_FAILED);
+        assert_eq!(run(&config, &Progress::new(false)), EXIT_UPDATE_FAILED);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -190,7 +199,7 @@ mod tests {
         let mut config = base_config(&root);
         config.launch = launch(cmd_execution(), vec!["/c".into(), "exit 1".into()], -1);
 
-        assert_eq!(run(&config), EXIT_LAUNCH_FAILED);
+        assert_eq!(run(&config, &Progress::new(false)), EXIT_LAUNCH_FAILED);
         assert_eq!(fs::read_to_string(config.update.target.join("app.txt")).unwrap(), "new");
         assert!(root.join("backup").exists(), "launch 失败不应清理备份");
         let _ = fs::remove_dir_all(root);
@@ -208,7 +217,7 @@ mod tests {
             max_attempts: 1,
         };
 
-        assert_eq!(run(&config), EXIT_LAUNCH_FAILED);
+        assert_eq!(run(&config, &Progress::new(false)), EXIT_LAUNCH_FAILED);
         assert_eq!(fs::read_to_string(config.update.target.join("app.txt")).unwrap(), "old");
         assert!(root.join("backup").exists());
         let _ = fs::remove_dir_all(root);
@@ -226,7 +235,7 @@ mod tests {
             max_attempts: 1,
         };
 
-        assert_eq!(run(&config), EXIT_ROLLBACK_FAILED);
+        assert_eq!(run(&config, &Progress::new(false)), EXIT_ROLLBACK_FAILED);
         let _ = fs::remove_dir_all(root);
     }
 
