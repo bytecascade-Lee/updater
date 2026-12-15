@@ -1,3 +1,6 @@
+//! 更新器二进制入口
+
+#![windows_subsystem = "windows"]
 fn main() {
-    println!("Hello, world!");
+    updater::console::init();
 }
