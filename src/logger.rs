@@ -12,6 +12,9 @@ pub mod level;
 pub use capture::{Options as CaptureOptions, Writer as CaptureWriter};
 pub use level::LogLevel;
 
+/// 控制台日志写出前调用的清行回调（用来清除进度状态行）
+pub type ClearLine = Arc<dyn Fn() + Send + Sync>;
+
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -69,6 +72,7 @@ pub(crate) struct ConsoleSink {
     pub(crate) out: Arc<Mutex<Box<dyn Write + Send>>>,
     pub(crate) level: LogLevel,
     pub(crate) ansi: bool,
+    pub(crate) clear_line: Option<ClearLine>,
 }
 
 /// 捕获子进程输出时的投递目标（初始化后固定）
@@ -108,12 +112,38 @@ impl<'a> MakeWriter<'a> for FileSink {
     }
 }
 
+/// 控制台一层的写出工厂：每条控制台日志写出前先调用清行回调
+#[derive(Clone)]
+struct ConsoleOutput {
+    clear_line: Option<ClearLine>,
+}
+
+impl<'a> MakeWriter<'a> for ConsoleOutput {
+    type Writer = io::Stdout;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        if let Some(clear) = &self.clear_line {
+            clear();
+        }
+        io::stdout()
+    }
+}
+
 /// 初始化全局日志订阅器。
 ///
 /// 控制台一路在 `console::caps()` 没有可用输出通道时自动关闭；
 /// 文件一路在 `file_level` 为 `Off` 或 `file_location` 为 `None` 时自动关闭（不创建文件）。
 pub fn init(config: &Config) -> Result<(), InitError> {
-    let (subscriber, runtime) = build(config, console::caps())?;
+    init_with_clear(config, None)
+}
+
+/// 初始化全局日志订阅器，并在每条控制台日志写出前调用 `clear_line`
+/// （用于清除进度状态行，避免日志与进度交错；文件一路不挂该回调）。
+pub fn init_with_clear(
+    config: &Config,
+    clear_line: Option<ClearLine>,
+) -> Result<(), InitError> {
+    let (subscriber, runtime) = build(config, console::caps(), clear_line)?;
     tracing::subscriber::set_global_default(subscriber).map_err(InitError::Install)?;
     let _ = RUNTIME.set(runtime);
     Ok(())
@@ -141,13 +171,16 @@ pub fn capture_writer(options: CaptureOptions) -> CaptureWriter {
 fn build(
     config: &Config,
     caps: console::Caps,
+    clear_line: Option<ClearLine>,
 ) -> Result<(impl tracing::Subscriber + use<>, Runtime), InitError> {
     let console_enabled = caps.output && config.console_level != LogLevel::Off;
     let console_layer = console_enabled.then(|| {
         layer()
             .event_format(format::LogFormat)
             .with_ansi(caps.ansi)
-            .with_writer(std::io::stdout)
+            .with_writer(ConsoleOutput {
+                clear_line: clear_line.clone(),
+            })
             .with_filter(config.console_level.filter())
     });
 
@@ -175,6 +208,7 @@ fn build(
             out: Arc::new(Mutex::new(Box::new(io::stdout()))),
             level: config.console_level,
             ansi: caps.ansi,
+            clear_line,
         }),
         file: file_handle,
     };
@@ -335,7 +369,7 @@ mod tests {
             file_level: LogLevel::Info,
             file_location: Some(location.clone()),
         };
-        let (subscriber, _runtime) = build(&config, console::Caps::SILENT).unwrap();
+        let (subscriber, _runtime) = build(&config, console::Caps::SILENT, None).unwrap();
         let dispatch = tracing::Dispatch::new(subscriber);
         tracing::dispatcher::with_default(&dispatch, || {
             tracing::info!("visible-line");
@@ -358,9 +392,26 @@ mod tests {
             file_level: LogLevel::Off,
             file_location: Some(location.clone()),
         };
-        let _built = build(&config, console::Caps::SILENT).unwrap();
+        let _built = build(&config, console::Caps::SILENT, None).unwrap();
 
         assert!(!location.exists(), "关闭的文件级别不应创建日志文件");
         let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 控制台一条日志写出前先执行清行回调
+    #[test]
+    fn console_make_writer_runs_clear_hook() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let output = ConsoleOutput {
+            clear_line: Some(Arc::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            })),
+        };
+        let _writer = output.make_writer();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }

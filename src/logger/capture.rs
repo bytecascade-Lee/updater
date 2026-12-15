@@ -60,6 +60,9 @@ impl Writer {
             && console.level != LogLevel::Off
             && LogLevel::Info >= console.level
         {
+            if let Some(clear) = &console.clear_line {
+                clear();
+            }
             let text = format::format_capture_line(LogLevel::Info, line, console.ansi);
             let mut out = console.out.lock().unwrap();
             let _ = out.write_all(text.as_bytes());
@@ -165,6 +168,7 @@ mod tests {
             out: Arc::new(Mutex::new(Box::new(SharedBuffer(buffer.clone())))),
             level,
             ansi,
+            clear_line: None,
         };
         (sink, buffer)
     }

@@ -2,13 +2,18 @@
 
 use crate::config::Config;
 use crate::process;
+use crate::progress::Progress;
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// 还原备份并启动旧进程（始终分离，忽略生命周期配置，重试 `max_attempts` 次）
-pub(crate) fn execute(config: &Config, backup: Option<&Path>) -> Result<()> {
+pub(crate) fn execute(
+    config: &Config,
+    backup: Option<&Path>,
+    progress: &Progress,
+) -> Result<()> {
     let backup = match backup {
         Some(backup) => backup,
         None => bail!("backup location is empty; nothing to restore"),
@@ -22,6 +27,11 @@ pub(crate) fn execute(config: &Config, backup: Option<&Path>) -> Result<()> {
     fs::metadata(backup).with_context(|| format!("backup location {}", backup.display()))?;
 
     // 1. 还原：备份为完整复制，回滚亦为完整复制
+    progress.update(format!(
+        "[rollback] restoring {} -> {}",
+        backup.display(),
+        config.update.target.display()
+    ));
     super::update::copy_dir(backup, &config.update.target, &[]).with_context(|| {
         format!(
             "restore {} -> {}",
@@ -34,6 +44,7 @@ pub(crate) fn execute(config: &Config, backup: Option<&Path>) -> Result<()> {
         backup.display(),
         config.update.target.display()
     );
+    progress.update("[rollback] backup restored");
 
     // 2. 启动旧进程（fallback 为空时仅还原，不启动任何进程）
     let Some(fallback) = &config.rollback.fallback_executable else {
@@ -46,6 +57,11 @@ pub(crate) fn execute(config: &Config, backup: Option<&Path>) -> Result<()> {
     let attempts = config.rollback.max_attempts;
     let mut last_error = None;
     for attempt in 0..attempts {
+        progress.update(format!(
+            "[rollback] launching fallback (attempt {}/{})",
+            attempt + 1,
+            attempts
+        ));
         let mut command = Command::new(fallback);
         if let Some(parent) = fallback.parent() {
             command.current_dir(parent);
@@ -84,6 +100,7 @@ mod tests {
     use super::*;
     use crate::common::paths::TEST_DATA_PATH;
     use crate::config::{Backup, Config, Execution, Launch, Rollback, Runtime, Update, Wait};
+    use crate::progress::Progress;
     use std::path::PathBuf;
 
     fn scratch(tag: &str) -> PathBuf {
@@ -133,7 +150,7 @@ mod tests {
         fs::write(target.join("app.exe"), "new").unwrap();
 
         let config = config(&target);
-        execute(&config, Some(&backup)).unwrap();
+        execute(&config, Some(&backup), &Progress::new(false)).unwrap();
         assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "old");
         assert_eq!(
             fs::read_to_string(target.join("nested/data.txt")).unwrap(),
@@ -149,11 +166,17 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         let config = config(&target);
 
-        let error = execute(&config, None).unwrap_err().to_string();
-        assert!(error.contains("backup location is empty"), "{error}");
-        let error = execute(&config, Some(&root.join("nope")))
+        let error = execute(&config, None, &Progress::new(false))
             .unwrap_err()
             .to_string();
+        assert!(error.contains("backup location is empty"), "{error}");
+        let error = execute(
+            &config,
+            Some(&root.join("nope")),
+            &Progress::new(false),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("backup location"), "{error}");
         let _ = fs::remove_dir_all(root);
     }
@@ -170,7 +193,9 @@ mod tests {
         config.rollback.fallback_executable = Some(root.join("missing.exe"));
         config.rollback.max_attempts = 2;
 
-        let error = execute(&config, Some(&backup)).unwrap_err().to_string();
+        let error = execute(&config, Some(&backup), &Progress::new(false))
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("fallback executable"), "{error}");
         let _ = fs::remove_dir_all(root);
     }

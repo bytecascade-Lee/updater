@@ -3,6 +3,7 @@
 use crate::config::{CaptureFormat, ExecutionMode, Launch};
 use crate::logger::{self, CaptureOptions, CaptureWriter};
 use crate::process;
+use crate::progress::Progress;
 use anyhow::{Context, Result, bail};
 use std::ffi::OsString;
 use std::fs;
@@ -14,7 +15,7 @@ use std::time::{Duration, Instant};
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 /// 启动新进程并按生命周期配置等待
-pub(crate) fn execute(config: &Launch) -> Result<()> {
+pub(crate) fn execute(config: &Launch, progress: &Progress) -> Result<()> {
     tracing::info!(
         "launch stage started: mode={:?} path={} stay_alive={} capture_output={}",
         config.execution.mode,
@@ -68,6 +69,8 @@ pub(crate) fn execute(config: &Launch) -> Result<()> {
     let stay_alive = config.lifecycle.stay_alive;
     let capture_enabled = stay_alive != 0 && config.lifecycle.capture_output;
     let capture = if capture_enabled {
+        // 捕获模式下子进程输出会持续写控制台，进度状态行不再显示，避免与其交错
+        progress.finish();
         tracing::info!(
             "capturing child output: format={:?} to_file={}",
             config.lifecycle.capture_format,
@@ -91,6 +94,10 @@ pub(crate) fn execute(config: &Launch) -> Result<()> {
             "launched detached process (pid {}); updater exits",
             child.id()
         );
+        progress.update(format!(
+            "[launch] process {} launched (detached)",
+            child.id()
+        ));
         return Ok(());
     }
 
@@ -100,6 +107,11 @@ pub(crate) fn execute(config: &Launch) -> Result<()> {
         child.id(),
         stay_alive
     );
+    progress.update(format!(
+        "[launch] process {} running (stay_alive={}ms)",
+        child.id(),
+        stay_alive
+    ));
     let handles = spawn_capture_threads(&mut child, capture.as_ref());
 
     let result = if stay_alive < 0 {
@@ -143,6 +155,9 @@ pub(crate) fn execute(config: &Launch) -> Result<()> {
                 "stay_alive {stay_alive}ms elapsed; updater exits, process (pid {}) keeps running",
                 child.id()
             );
+            progress.update(format!(
+                "[launch] stay_alive {stay_alive}ms elapsed, updater exits"
+            ));
         }
         result
     };
@@ -185,6 +200,7 @@ mod tests {
     use super::*;
     use crate::common::paths::TEST_DATA_PATH;
     use crate::config::{Context, Execution, Lifecycle};
+    use crate::progress::Progress;
     use std::collections::BTreeMap;
 
     fn scratch(tag: &str) -> PathBuf {
@@ -229,7 +245,7 @@ mod tests {
         let root = scratch("missing");
         let mut config = launch(Vec::new(), 0);
         config.execution.path = root.join("nope.exe");
-        let error = execute(&config).unwrap_err().to_string();
+        let error = execute(&config, &Progress::new(false)).unwrap_err().to_string();
         assert!(error.contains("launch path"), "{error}");
         let _ = fs::remove_dir_all(root);
     }
@@ -237,22 +253,22 @@ mod tests {
     #[test]
     fn detached_launch_returns_immediately() {
         let config = launch(shell("exit 0"), 0);
-        execute(&config).unwrap();
+        execute(&config, &Progress::new(false)).unwrap();
     }
 
     #[test]
     fn wait_mode_success_and_failure_follow_exit_status() {
-        execute(&launch(shell("exit 0"), -1)).unwrap();
+        execute(&launch(shell("exit 0"), -1), &Progress::new(false)).unwrap();
 
-        let error = execute(&launch(shell("exit 1"), -1)).unwrap_err().to_string();
+        let error = execute(&launch(shell("exit 1"), -1), &Progress::new(false)).unwrap_err().to_string();
         assert!(error.contains("process exited with error"), "{error}");
     }
 
     #[test]
     fn guarded_mode_exits_early_with_child_status() {
-        execute(&launch(shell("exit 0"), 5000)).unwrap();
+        execute(&launch(shell("exit 0"), 5000), &Progress::new(false)).unwrap();
 
-        let error = execute(&launch(shell("exit 2"), 5000)).unwrap_err().to_string();
+        let error = execute(&launch(shell("exit 2"), 5000), &Progress::new(false)).unwrap_err().to_string();
         assert!(error.contains("exited with error before"), "{error}");
     }
 
@@ -278,7 +294,7 @@ mod tests {
                 ..Lifecycle::default()
             },
         };
-        execute(&config).unwrap();
+        execute(&config, &Progress::new(false)).unwrap();
         let _ = fs::remove_dir_all(root);
     }
 
@@ -288,6 +304,6 @@ mod tests {
         config.lifecycle.capture_output = true;
         config.lifecycle.capture_format = CaptureFormat::Log;
         config.lifecycle.capture_to_file = false;
-        execute(&config).unwrap();
+        execute(&config, &Progress::new(false)).unwrap();
     }
 }
