@@ -1,0 +1,25 @@
+### Rust ###
+/target
+
+### Python / uv ###
+/.venv/
+**/__pycache__/
+*.pyc
+*.pyo
+.ruff_cache/
+
+### Editor / IDE ###
+/.idea/
+/.vscode/
+*.iml
+*.iws
+*.ipr
+
+### OS ###
+.DS_Store
+desktop.ini
+
+### Logs & Temp ###
+**/*.log
+**/*.tmp
+**/*.temp
