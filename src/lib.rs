@@ -7,5 +7,6 @@ pub mod config;
 pub mod console;
 pub mod logger;
 pub mod process;
+pub mod progress;
 pub mod runner;
 pub mod util;
