@@ -20,7 +20,7 @@ impl Config {
 
         if self.rollback.max_attempts < 1 {
             return Err(Error::Invalid(format!(
-                "rollback.maxAttempts 至少为 1，实际为 {}",
+                "rollback.max_attempts 至少为 1，实际为 {}",
                 self.rollback.max_attempts
             )));
         }
@@ -64,7 +64,7 @@ impl Config {
             require_absolute("launch.context.workspace", workspace)?;
         }
         if let Some(fallback) = &self.rollback.fallback_executable {
-            require_absolute("rollback.fallbackExecutable", fallback)?;
+            require_absolute("rollback.fallback_executable", fallback)?;
         }
         if let Some(log_file) = &self.runtime.log.file {
             require_absolute("runtime.log.file", log_file)?;

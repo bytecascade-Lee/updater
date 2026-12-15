@@ -12,7 +12,7 @@ pub const SUPPORTED_VERSION: u32 = 4;
 pub const DEFAULT_WAIT_TIMEOUT: u64 = 5000;
 /// 等待旧进程退出的默认轮询间隔（毫秒）
 pub const DEFAULT_WAIT_INTERVAL: u64 = 250;
-/// 回滚时启动 fallbackExecutable 的默认尝试次数
+/// 回滚时启动 fallback_executable 的默认尝试次数
 pub const DEFAULT_MAX_ATTEMPTS: u32 = 1;
 
 /// 顶层配置
