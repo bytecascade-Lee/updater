@@ -6,4 +6,9 @@ publish = false
 description = "Tauri 便携版自动更新器"
 license = "MIT"
 
-[dependencies]
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+] }
