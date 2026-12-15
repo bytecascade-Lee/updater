@@ -1,6 +1,7 @@
 //! 日志行格式：时间戳、级别、线程名、目标与位置
 
 use crate::logger::level::LogLevel;
+use crate::util::time::ISO8601;
 use jiff::Timestamp;
 use std::fmt;
 use tracing::{Event, Subscriber};
@@ -15,19 +16,6 @@ use tracing_subscriber::{
 const RESET: &str = "\x1b[0m";
 /// 元信息的灰暗色
 const DIM: &str = "\x1b[2m";
-
-/// 规范 ISO 8601 时间字符串
-///
-/// - UTC
-/// - 恒为三位小数
-/// - 采用 `Z` 后缀
-pub struct ISO8601<'a>(pub &'a Timestamp);
-
-impl fmt::Display for ISO8601<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:.3}", self.0)
-    }
-}
 
 /// 日志时间戳
 pub struct Timer;
