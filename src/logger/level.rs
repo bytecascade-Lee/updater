@@ -1,5 +1,6 @@
 //! 日志级别
 
+use serde::{Deserialize, Deserializer};
 use std::fmt;
 use tracing::Level;
 use tracing::metadata::LevelFilter;
@@ -122,6 +123,23 @@ impl LogLevel {
             "off" | "0" => Some(Self::Off),
             _ => None,
         }
+    }
+}
+
+impl<'de> Deserialize<'de> for LogLevel {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        if raw.trim().is_empty() {
+            return Ok(Self::default());
+        }
+        Self::parse(&raw).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "无法识别的日志级别 {raw:?}（可选：trace、debug、info、warn、error、off）"
+            ))
+        })
     }
 }
 
