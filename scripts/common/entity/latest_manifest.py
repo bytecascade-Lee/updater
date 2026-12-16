@@ -7,6 +7,7 @@
       "version": "0.4.0",
       "schema_version": 4,
       "published_at": "2026-...",
+      "pubkey": "...",
       "platforms": {
         "windows": {
           "x86_64": {
@@ -67,6 +68,7 @@ class Manifest:
     version: Version
     schema_version: int
     published_at: datetime
+    pubkey: str
     platforms: dict[OS, dict[Arch, dict[Kind, Payload]]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -76,6 +78,8 @@ class Manifest:
             raise ManifestError(f"schema_version 必须是 {CONFIG_SCHEMA_VERSION}，实际 {self.schema_version!r}")
         if not isinstance(self.published_at, datetime) or self.published_at.tzinfo is None:
             raise ManifestError(f"published_at 必须是带时区的 datetime: {self.published_at!r}")
+        if not isinstance(self.pubkey, str) or not self.pubkey.strip():
+            raise ManifestError("pubkey 必须是非空字符串")
         if not self.platforms:
             raise ManifestError("platforms 不能为空")
 
