@@ -6,6 +6,7 @@
 """
 
 GITHUB_REPO = "bytecascade-Lee/updater"
+CNB_REPO = "ordinary-glory/updater"
 
 # 规范仓库的远端名
 REMOTE = "github"
