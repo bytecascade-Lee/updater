@@ -30,9 +30,31 @@ impl Config {
         for entry in &self.update.preserve {
             require_absolute("update.preserve 条目", entry)?;
         }
+        if self.update.target.parent().is_none() {
+            return Err(Error::Invalid(format!(
+                "update.target（{}）不能是卷根目录",
+                self.update.target.display()
+            )));
+        }
+        if is_inside(&self.update.source, &self.update.target)
+            || is_inside(&self.update.target, &self.update.source)
+        {
+            return Err(Error::Invalid(format!(
+                "update.source（{}）与 update.target（{}）不能相同或互为父子目录：清理会删除源，拷贝会递归",
+                self.update.source.display(),
+                self.update.target.display()
+            )));
+        }
 
         if let Some(location) = &self.update.backup.location {
             require_absolute("update.backup.location", location)?;
+            if is_inside(&self.update.target, location) {
+                return Err(Error::Invalid(format!(
+                    "update.backup.location（{}）不能是 update.target（{}）自身或其祖先目录",
+                    location.display(),
+                    self.update.target.display()
+                )));
+            }
             if is_inside(location, &self.update.target) {
                 if !path_in_set(location, &self.update.backup.exclude) {
                     return Err(Error::Invalid(format!(
