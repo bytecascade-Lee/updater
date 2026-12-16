@@ -41,15 +41,21 @@ LICENSE_PATH = PROJECT_BASE_DIR / "LICENSE"
 CHANGELOG_PATH = PROJECT_BASE_DIR / "CHANGELOG.md"
 RELEASE_NOTES_PATH = PROJECT_BASE_DIR / "RELEASE_NOTES.md"
 
+# 打包时放进压缩包的文件（根层级，不嵌套目录）
+RESOURCES_FILES = ("README.md", "LICENSE")
+
 # 版本号所在文件
 PYPROJECT_PATH = PROJECT_BASE_DIR / "pyproject.toml"
 UV_LOCK_PATH = PROJECT_BASE_DIR / "uv.lock"
 CARGO_TOML_PATH = PROJECT_BASE_DIR / "Cargo.toml"
 CARGO_LOCK_PATH = PROJECT_BASE_DIR / "Cargo.lock"
+PACKAGE_JSON_PATH = PROJECT_BASE_DIR / "package.json"
+PNPM_LOCK_PATH = PROJECT_BASE_DIR / "pnpm-lock.yaml"
 
 # 含版本号字段、由脚本按正则改写的文件
 VERSION_FILES = (
     PYPROJECT_PATH,
+    PACKAGE_JSON_PATH,
     CARGO_TOML_PATH,
 )
 
@@ -71,6 +77,10 @@ BUILD_INFO_PATH = RESOURCES_DIR / "gen" / "build" / "build_info.json"
 # 虚拟环境与脚本导入钩子
 VENV_DIR = PROJECT_BASE_DIR / ".venv"
 SITECUSTOMIZE_TEMPLATE_PATH = SCRIPTS_DIR / "setup" / "template" / "sitecustomize.py"
+
+# Node / pnpm 工具依赖（tauri-cli）
+NODE_MODULES_DIR = PROJECT_BASE_DIR / "node_modules"
+TAURI_BIN_DIR = NODE_MODULES_DIR / ".bin"
 
 # 构建与发布产物
 TARGET_DIR = PROJECT_BASE_DIR / "target"
