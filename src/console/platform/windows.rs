@@ -73,13 +73,8 @@ fn probe() -> Stdio {
 }
 
 /// `CONOUT$` 的 `File` 必须活到进程结束，如被 drop，绑上去的句柄立即失效。
-static CONOUT: LazyLock<Option<std::fs::File>> = LazyLock::new(|| {
-    std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("CONOUT$")
-        .ok()
-});
+static CONOUT: LazyLock<Option<std::fs::File>> =
+    LazyLock::new(|| std::fs::OpenOptions::new().read(true).write(true).open("CONOUT$").ok());
 
 fn conout() -> Option<&'static std::fs::File> {
     CONOUT.as_ref()
@@ -121,9 +116,7 @@ fn enable_vt_stdout() {
 
 /// 打开虚拟终端序列处理；旧 conhost 不支持时静默降级。
 fn enable_vt(handle: HANDLE) {
-    use windows_sys::Win32::System::Console::{
-        ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, SetConsoleMode,
-    };
+    use windows_sys::Win32::System::Console::{ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, SetConsoleMode};
 
     let mut mode = 0;
     if unsafe { GetConsoleMode(handle, &mut mode) } != 0 {

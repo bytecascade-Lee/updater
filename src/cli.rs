@@ -132,11 +132,7 @@ fn help_text() -> String {
     }
     let _ = writeln!(out);
     let _ = writeln!(out, "选项：");
-    let _ = writeln!(
-        out,
-        "  {:<LABEL_WIDTH$}输出单个 JSON 对象；对 --help 无效果",
-        "--json"
-    );
+    let _ = writeln!(out, "  {:<LABEL_WIDTH$}输出单个 JSON 对象；对 --help 无效果", "--json");
     let _ = writeln!(out);
     let _ = writeln!(out, "退出码：");
     let _ = writeln!(out, "  0  更新成功，或命令执行成功");
@@ -153,12 +149,7 @@ mod tests {
     use super::*;
 
     fn sorted_keys(value: &serde_json::Value) -> Vec<String> {
-        let mut keys: Vec<String> = value
-            .as_object()
-            .expect("应为 JSON 对象")
-            .keys()
-            .cloned()
-            .collect();
+        let mut keys: Vec<String> = value.as_object().expect("应为 JSON 对象").keys().cloned().collect();
         keys.sort_unstable();
         keys
     }

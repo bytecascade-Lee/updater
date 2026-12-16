@@ -9,11 +9,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// 还原备份并启动旧进程（始终分离，忽略生命周期配置，重试 `max_attempts` 次）
-pub(crate) fn execute(
-    config: &Config,
-    backup: Option<&Path>,
-    progress: &Progress,
-) -> Result<()> {
+pub(crate) fn execute(config: &Config, backup: Option<&Path>, progress: &Progress) -> Result<()> {
     let backup = match backup {
         Some(backup) => backup,
         None => bail!("backup location is empty; nothing to restore"),
@@ -32,18 +28,9 @@ pub(crate) fn execute(
         backup.display(),
         config.update.target.display()
     ));
-    super::update::copy_dir(backup, &config.update.target, &[]).with_context(|| {
-        format!(
-            "restore {} -> {}",
-            backup.display(),
-            config.update.target.display()
-        )
-    })?;
-    tracing::info!(
-        "restored {} -> {}",
-        backup.display(),
-        config.update.target.display()
-    );
+    super::update::copy_dir(backup, &config.update.target, &[])
+        .with_context(|| format!("restore {} -> {}", backup.display(), config.update.target.display()))?;
+    tracing::info!("restored {} -> {}", backup.display(), config.update.target.display());
     progress.update("[rollback] backup restored");
 
     // 2. 启动旧进程（fallback 为空时仅还原，不启动任何进程）
@@ -51,8 +38,7 @@ pub(crate) fn execute(
         tracing::warn!("fallback_executable is empty; backup restored, no process launched");
         return Ok(());
     };
-    fs::metadata(fallback)
-        .with_context(|| format!("fallback executable {}", fallback.display()))?;
+    fs::metadata(fallback).with_context(|| format!("fallback executable {}", fallback.display()))?;
 
     let attempts = config.rollback.max_attempts;
     let mut last_error = None;
@@ -67,21 +53,14 @@ pub(crate) fn execute(
             command.current_dir(parent);
         }
         process::configure_detached(&mut command);
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         match command.spawn() {
             Ok(child) => {
                 tracing::info!("fallback process launched (pid {})", child.id());
                 return Ok(());
             }
             Err(error) => {
-                tracing::error!(
-                    "fallback launch attempt {}/{} failed: {error}",
-                    attempt + 1,
-                    attempts
-                );
+                tracing::error!("fallback launch attempt {}/{} failed: {error}", attempt + 1, attempts);
                 last_error = Some(error);
             }
         }
@@ -89,9 +68,7 @@ pub(crate) fn execute(
     Err(anyhow::anyhow!(
         "fallback executable {} failed after {attempts} attempts: {}",
         fallback.display(),
-        last_error
-            .map(|error| error.to_string())
-            .unwrap_or_default()
+        last_error.map(|error| error.to_string()).unwrap_or_default()
     ))
 }
 
@@ -104,8 +81,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn scratch(tag: &str) -> PathBuf {
-        let root = PathBuf::from(TEST_DATA_PATH)
-            .join(format!("updater-rollback-{tag}-{}", std::process::id()));
+        let root = PathBuf::from(TEST_DATA_PATH).join(format!("updater-rollback-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -152,10 +128,7 @@ mod tests {
         let config = config(&target);
         execute(&config, Some(&backup), &Progress::new(false)).unwrap();
         assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "old");
-        assert_eq!(
-            fs::read_to_string(target.join("nested/data.txt")).unwrap(),
-            "old data"
-        );
+        assert_eq!(fs::read_to_string(target.join("nested/data.txt")).unwrap(), "old data");
         let _ = fs::remove_dir_all(root);
     }
 
@@ -166,17 +139,11 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         let config = config(&target);
 
-        let error = execute(&config, None, &Progress::new(false))
+        let error = execute(&config, None, &Progress::new(false)).unwrap_err().to_string();
+        assert!(error.contains("backup location is empty"), "{error}");
+        let error = execute(&config, Some(&root.join("nope")), &Progress::new(false))
             .unwrap_err()
             .to_string();
-        assert!(error.contains("backup location is empty"), "{error}");
-        let error = execute(
-            &config,
-            Some(&root.join("nope")),
-            &Progress::new(false),
-        )
-        .unwrap_err()
-        .to_string();
         assert!(error.contains("backup location"), "{error}");
         let _ = fs::remove_dir_all(root);
     }

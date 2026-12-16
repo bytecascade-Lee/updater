@@ -77,15 +77,14 @@ mod tests {
     use super::*;
     use crate::common::paths::TEST_DATA_PATH;
     use crate::config::{
-        Backup, Config, Context, Execution, ExecutionMode, Launch, Lifecycle, Rollback, Runtime,
-        Update, Wait, DEFAULT_WAIT_TIMEOUT,
+        Backup, Config, Context, DEFAULT_WAIT_TIMEOUT, Execution, ExecutionMode, Launch, Lifecycle, Rollback, Runtime,
+        Update, Wait,
     };
     use std::fs;
     use std::path::{Path, PathBuf};
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir = PathBuf::from(TEST_DATA_PATH)
-            .join(format!("updater-runner-{tag}-{}", std::process::id()));
+        let dir = PathBuf::from(TEST_DATA_PATH).join(format!("updater-runner-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -238,5 +237,4 @@ mod tests {
         assert_eq!(run(&config, &Progress::new(false)), EXIT_ROLLBACK_FAILED);
         let _ = fs::remove_dir_all(root);
     }
-
 }

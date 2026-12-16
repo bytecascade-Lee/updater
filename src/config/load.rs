@@ -82,30 +82,16 @@ mod tests {
         let ok = parse_body(&format!("{{\n\"version\": 4,\n{BASE}\n}}")).unwrap();
         assert_eq!(ok.version, 4);
 
-        expect_err(
-            parse_body(&format!("{{\n\"version\": 3,\n{BASE}\n}}")),
-            "配置已过旧",
-        );
-        expect_err(
-            parse_body(&format!("{{\n\"version\": 5,\n{BASE}\n}}")),
-            "请升级更新器",
-        );
-        expect_err(
-            parse_body(&format!("{{\n\"version\": 0,\n{BASE}\n}}")),
-            "配置已过旧",
-        );
-        expect_err(
-            parse_body(&format!("{{\n\"version\": \"4\",\n{BASE}\n}}")),
-            "解析配置失败",
-        );
+        expect_err(parse_body(&format!("{{\n\"version\": 3,\n{BASE}\n}}")), "配置已过旧");
+        expect_err(parse_body(&format!("{{\n\"version\": 5,\n{BASE}\n}}")), "请升级更新器");
+        expect_err(parse_body(&format!("{{\n\"version\": 0,\n{BASE}\n}}")), "配置已过旧");
+        expect_err(parse_body(&format!("{{\n\"version\": \"4\",\n{BASE}\n}}")), "解析配置失败");
     }
 
     /// 版本门先于严格解析：旧版配置应报"过旧"，而不是被未知字段误导
     #[test]
     fn version_gate_precedes_strict_parsing() {
-        let old = format!(
-            "{{\n\"version\": 3,\n{BASE},\n\"runtime\": {{ \"logFile\": \"C:/logs/a.log\" }}\n}}"
-        );
+        let old = format!("{{\n\"version\": 3,\n{BASE},\n\"runtime\": {{ \"logFile\": \"C:/logs/a.log\" }}\n}}");
         expect_err(parse_body(&old), "配置已过旧");
     }
 
@@ -115,10 +101,7 @@ mod tests {
         let omitted = parse_body(&format!("{{\n\"version\": 4,\n{BASE}\n}}")).unwrap();
         assert!(omitted.wait.pids.is_empty());
 
-        let empty = parse_body(&format!(
-            "{{\n\"version\": 4,\n\"wait\": {{}},\n{BASE}\n}}"
-        ))
-        .unwrap();
+        let empty = parse_body(&format!("{{\n\"version\": 4,\n\"wait\": {{}},\n{BASE}\n}}")).unwrap();
         assert!(empty.wait.pids.is_empty());
 
         let pids = parse_body(&format!(
@@ -134,9 +117,7 @@ mod tests {
             "wait.pids[1] = 0",
         );
         expect_err(
-            parse_body(&format!(
-                "{{\n\"version\": 4,\n\"wait\": {{ \"pids\": [-5] }},\n{BASE}\n}}"
-            )),
+            parse_body(&format!("{{\n\"version\": 4,\n\"wait\": {{ \"pids\": [-5] }},\n{BASE}\n}}")),
             "解析配置失败",
         );
     }
@@ -250,10 +231,7 @@ mod tests {
         assert_eq!(cfg.launch.lifecycle.capture_format, CaptureFormat::Raw);
         assert!(!cfg.launch.lifecycle.capture_to_file);
 
-        expect_err(
-            load_lifecycle(r#"{ "capture_format": "nested" }"#),
-            "解析配置失败",
-        );
+        expect_err(load_lifecycle(r#"{ "capture_format": "nested" }"#), "解析配置失败");
     }
 
     /// 省略即默认值；显式零值必须保留
@@ -302,9 +280,7 @@ mod tests {
             "unknown field `unknown`",
         );
         expect_err(
-            parse_body(&format!(
-                "{{\n\"version\": 4,\n\"wait\": {{ \"timeoutt\": 1 }},\n{BASE}\n}}"
-            )),
+            parse_body(&format!("{{\n\"version\": 4,\n\"wait\": {{ \"timeoutt\": 1 }},\n{BASE}\n}}")),
             "unknown field `timeoutt`",
         );
         expect_err(
@@ -398,10 +374,7 @@ mod tests {
     /// 危险路径布局：卷根 target、source/target 重叠、备份落点是 target 自身或祖先
     #[test]
     fn dangerous_path_layouts_are_rejected() {
-        expect_err(
-            load_update(r#"{ "source": "C:/src", "target": "C:/" }"#),
-            "不能是卷根目录",
-        );
+        expect_err(load_update(r#"{ "source": "C:/src", "target": "C:/" }"#), "不能是卷根目录");
         expect_err(
             load_update(r#"{ "source": "C:/app", "target": "C:/app" }"#),
             "不能相同或互为父子目录",
@@ -421,9 +394,7 @@ mod tests {
             "不能是 update.target",
         );
         expect_err(
-            load_update(
-                r#"{ "source": "C:/src", "target": "C:/app", "backup": { "enabled": true, "location": "C:/" } }"#,
-            ),
+            load_update(r#"{ "source": "C:/src", "target": "C:/app", "backup": { "enabled": true, "location": "C:/" } }"#),
             "不能是 update.target",
         );
     }

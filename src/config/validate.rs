@@ -12,9 +12,7 @@ impl Config {
 
         for (index, pid) in self.wait.pids.iter().enumerate() {
             if *pid == 0 {
-                return Err(Error::Invalid(format!(
-                    "wait.pids[{index}] = 0：pid 必须为正整数"
-                )));
+                return Err(Error::Invalid(format!("wait.pids[{index}] = 0：pid 必须为正整数")));
             }
         }
 
@@ -36,9 +34,7 @@ impl Config {
                 self.update.target.display()
             )));
         }
-        if is_inside(&self.update.source, &self.update.target)
-            || is_inside(&self.update.target, &self.update.source)
-        {
+        if is_inside(&self.update.source, &self.update.target) || is_inside(&self.update.target, &self.update.source) {
             return Err(Error::Invalid(format!(
                 "update.source（{}）与 update.target（{}）不能相同或互为父子目录：清理会删除源，拷贝会递归",
                 self.update.source.display(),
@@ -74,9 +70,7 @@ impl Config {
         }
 
         require_absolute("launch.execution.path", &self.launch.execution.path)?;
-        if self.launch.execution.mode == ExecutionMode::Interpreted
-            && self.launch.execution.interpreter.is_empty()
-        {
+        if self.launch.execution.mode == ExecutionMode::Interpreted && self.launch.execution.interpreter.is_empty() {
             return Err(Error::Invalid(
                 "launch.execution.mode 为 interpreted 时，launch.execution.interpreter 不能为空".to_owned(),
             ));
@@ -101,10 +95,7 @@ fn require_absolute(name: &str, path: &Path) -> Result<(), Error> {
         return Err(Error::Invalid(format!("{name} 为必填项")));
     }
     if !path.is_absolute() {
-        return Err(Error::Invalid(format!(
-            "{name} 必须是绝对路径：{}",
-            path.display()
-        )));
+        return Err(Error::Invalid(format!("{name} 必须是绝对路径：{}", path.display())));
     }
     Ok(())
 }

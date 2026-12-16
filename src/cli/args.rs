@@ -156,10 +156,7 @@ where
         if let Some(parsed) = Command::from_flag(text) {
             // 帮助优先
             if parsed == Command::Help {
-                return Ok(Invocation::Command {
-                    command: parsed,
-                    format,
-                });
+                return Ok(Invocation::Command { command: parsed, format });
             }
             if let Some(previous) = command {
                 return Err(UsageError::Conflict(previous, parsed));
@@ -214,10 +211,7 @@ mod tests {
     fn every_command_has_exactly_one_spec() {
         assert_eq!(SPECS.len(), Command::COUNT, "新增命令必须同时加进 SPECS 与 COUNT");
         for spec in SPECS {
-            assert_eq!(
-                SPECS.iter().filter(|other| other.command == spec.command).count(),
-                1
-            );
+            assert_eq!(SPECS.iter().filter(|other| other.command == spec.command).count(), 1);
         }
     }
 
@@ -229,31 +223,19 @@ mod tests {
     #[test]
     fn positional_arg_is_config_path() {
         assert_eq!(parse_str(&["config.json"]), Ok(run("config.json")));
-        assert_eq!(
-            parse_str(&["C:\\logs\\config.json"]),
-            Ok(run("C:\\logs\\config.json"))
-        );
+        assert_eq!(parse_str(&["C:\\logs\\config.json"]), Ok(run("C:\\logs\\config.json")));
     }
 
     #[test]
     fn duplicate_config_paths_are_rejected() {
-        assert_eq!(
-            parse_str(&["a.json", "b.json"]),
-            Err(UsageError::DuplicateConfig)
-        );
+        assert_eq!(parse_str(&["a.json", "b.json"]), Err(UsageError::DuplicateConfig));
     }
 
     #[test]
     fn recognizes_single_command() {
         assert_eq!(parse_str(&["-v"]), Ok(command(Command::Version, Format::Human)));
-        assert_eq!(
-            parse_str(&["--version"]),
-            Ok(command(Command::Version, Format::Human))
-        );
-        assert_eq!(
-            parse_str(&["--build-info"]),
-            Ok(command(Command::BuildInfo, Format::Human))
-        );
+        assert_eq!(parse_str(&["--version"]), Ok(command(Command::Version, Format::Human)));
+        assert_eq!(parse_str(&["--build-info"]), Ok(command(Command::BuildInfo, Format::Human)));
     }
 
     #[test]
@@ -282,32 +264,20 @@ mod tests {
 
     #[test]
     fn unknown_flags_are_rejected() {
-        assert_eq!(
-            parse_str(&["--versionn"]),
-            Err(UsageError::Unknown("--versionn".into()))
-        );
+        assert_eq!(parse_str(&["--versionn"]), Err(UsageError::Unknown("--versionn".into())));
         assert_eq!(parse_str(&["-x"]), Err(UsageError::Unknown("-x".into())));
     }
 
     #[test]
     fn json_alone_is_usage_error() {
         assert_eq!(parse_str(&["--json"]), Err(UsageError::MissingCommand));
-        assert_eq!(
-            parse_str(&["config.json", "--json"]),
-            Err(UsageError::MissingCommand)
-        );
+        assert_eq!(parse_str(&["config.json", "--json"]), Err(UsageError::MissingCommand));
     }
 
     #[test]
     fn help_wins_over_other_commands() {
-        assert_eq!(
-            parse_str(&["-v", "--help"]),
-            Ok(command(Command::Help, Format::Human))
-        );
-        assert_eq!(
-            parse_str(&["-h", "--nonsense"]),
-            Ok(command(Command::Help, Format::Human))
-        );
+        assert_eq!(parse_str(&["-v", "--help"]), Ok(command(Command::Help, Format::Human)));
+        assert_eq!(parse_str(&["-h", "--nonsense"]), Ok(command(Command::Help, Format::Human)));
     }
 
     /// `--` 之后不再当作选项
@@ -315,10 +285,7 @@ mod tests {
     fn double_dash_switches_to_positional() {
         assert_eq!(parse_str(&["--", "-v"]), Ok(run("-v")));
         assert_eq!(parse_str(&["--", "--json"]), Ok(run("--json")));
-        assert_eq!(
-            parse_str(&["--", "a.json", "b.json"]),
-            Err(UsageError::DuplicateConfig)
-        );
+        assert_eq!(parse_str(&["--", "a.json", "b.json"]), Err(UsageError::DuplicateConfig));
     }
 
     /// 命令存在时位置参数不参与判定

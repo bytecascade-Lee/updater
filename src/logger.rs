@@ -139,10 +139,7 @@ pub fn init(config: &Config) -> Result<(), InitError> {
 
 /// 初始化全局日志订阅器，并在每条控制台日志写出前调用 `clear_line`
 /// （用于清除进度状态行，避免日志与进度交错；文件一路不挂该回调）。
-pub fn init_with_clear(
-    config: &Config,
-    clear_line: Option<ClearLine>,
-) -> Result<(), InitError> {
+pub fn init_with_clear(config: &Config, clear_line: Option<ClearLine>) -> Result<(), InitError> {
     let (subscriber, runtime) = build(config, console::caps(), clear_line)?;
     tracing::subscriber::set_global_default(subscriber).map_err(InitError::Install)?;
     let _ = RUNTIME.set(runtime);
@@ -151,19 +148,14 @@ pub fn init_with_clear(
 
 /// 实际打开的日志文件路径；未启用文件一路时为 `None`
 pub fn file_path() -> Option<&'static Path> {
-    RUNTIME
-        .get()
-        .and_then(|runtime| runtime.file_path.as_deref())
+    RUNTIME.get().and_then(|runtime| runtime.file_path.as_deref())
 }
 
 /// 创建子进程输出捕获写入器
 ///
 /// 未初始化日志时所有输出直接丢弃（与未初始化日志的普通日志函数一致）。
 pub fn capture_writer(options: CaptureOptions) -> CaptureWriter {
-    let target = RUNTIME
-        .get()
-        .map(|runtime| runtime.capture.clone())
-        .unwrap_or_default();
+    let target = RUNTIME.get().map(|runtime| runtime.capture.clone()).unwrap_or_default();
     capture::Writer::new(options, target)
 }
 
@@ -213,16 +205,8 @@ fn build(
         file: file_handle,
     };
 
-    let subscriber = tracing_subscriber::registry()
-        .with(file_layer)
-        .with(console_layer);
-    Ok((
-        subscriber,
-        Runtime {
-            capture,
-            file_path,
-        },
-    ))
+    let subscriber = tracing_subscriber::registry().with(file_layer).with(console_layer);
+    Ok((subscriber, Runtime { capture, file_path }))
 }
 
 /// 解析位置并打开日志文件，返回实际写入的文件路径与句柄。
@@ -308,10 +292,7 @@ mod tests {
         assert_eq!(path.parent(), Some(dir.as_path()));
         assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("log"));
         let name = path.file_name().unwrap().to_string_lossy();
-        assert!(
-            name.starts_with("updater-"),
-            "自动生成的日志文件名应带 updater- 前缀：{name}"
-        );
+        assert!(name.starts_with("updater-"), "自动生成的日志文件名应带 updater- 前缀：{name}");
         assert!(path.is_file());
         let _ = fs::remove_dir_all(dir);
     }

@@ -14,10 +14,7 @@ const DEFAULT_INTERVAL_MS: u64 = 250;
 pub(crate) fn wait_for_exit(config: &Wait, progress: &Progress) -> Result<()> {
     let mut alive = alive_pids(&config.pids);
     if alive.is_empty() {
-        tracing::info!(
-            "wait stage skipped: no live process to wait (pids={:?})",
-            config.pids
-        );
+        tracing::info!("wait stage skipped: no live process to wait (pids={:?})", config.pids);
         return Ok(());
     }
 
@@ -39,22 +36,14 @@ pub(crate) fn wait_for_exit(config: &Wait, progress: &Progress) -> Result<()> {
     while !alive.is_empty() {
         let now = Instant::now();
         if now >= deadline {
-            tracing::warn!(
-                "wait timeout after {}ms: process(es) {:?} still alive",
-                config.timeout,
-                alive
-            );
+            tracing::warn!("wait timeout after {}ms: process(es) {:?} still alive", config.timeout, alive);
             if !config.force_kill {
-                bail!(
-                    "wait timeout: process(es) {alive:?} still alive after {}ms",
-                    config.timeout
-                );
+                bail!("wait timeout: process(es) {alive:?} still alive after {}ms", config.timeout);
             }
             tracing::info!("force killing process(es): {:?}", alive);
             progress.update(format!("[wait] force killing {} process(es)", alive.len()));
             for pid in &alive {
-                process::kill(*pid)
-                    .map_err(|error| anyhow::anyhow!("wait timeout and force kill failed: {error}"))?;
+                process::kill(*pid).map_err(|error| anyhow::anyhow!("wait timeout and force kill failed: {error}"))?;
             }
             tracing::info!("kill signal sent, waiting for all target process(es) to fully exit");
             progress.update("[wait] kill signal sent, waiting to fully exit");
@@ -69,9 +58,7 @@ pub(crate) fn wait_for_exit(config: &Wait, progress: &Progress) -> Result<()> {
                 if Instant::now() >= kill_deadline {
                     bail!("process(es) {still:?} terminated but still reported alive");
                 }
-                let remaining = kill_deadline
-                    .saturating_duration_since(Instant::now())
-                    .as_millis();
+                let remaining = kill_deadline.saturating_duration_since(Instant::now()).as_millis();
                 progress.update(format!(
                     "[wait] {} process(es) still reported alive after kill ({remaining}ms remaining)",
                     still.len()
@@ -85,10 +72,7 @@ pub(crate) fn wait_for_exit(config: &Wait, progress: &Progress) -> Result<()> {
             "[wait] {} process(es) still alive ({alive:?}), {remaining}ms remaining",
             alive.len()
         ));
-        tracing::info!(
-            "process(es) {:?} still alive, keep waiting (remaining {remaining}ms)",
-            alive
-        );
+        tracing::info!("process(es) {:?} still alive, keep waiting (remaining {remaining}ms)", alive);
         // 轮询间隔大于剩余超时时间时不要睡过头，保证超时边界准确
         let sleep = Duration::from_millis(interval_ms).min(deadline.saturating_duration_since(now));
         std::thread::sleep(sleep);
@@ -149,9 +133,7 @@ mod tests {
             force_kill: false,
             interval: 250,
         };
-        let error = wait_for_exit(&config, &Progress::new(false))
-            .unwrap_err()
-            .to_string();
+        let error = wait_for_exit(&config, &Progress::new(false)).unwrap_err().to_string();
         assert!(error.contains("wait timeout"), "{error}");
     }
 }
