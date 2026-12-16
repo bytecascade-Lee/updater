@@ -9,7 +9,7 @@ compile_error!("updater 仅支持 Windows");
 #[cfg(target_arch = "x86_64")]
 pub const CURRENT_ARCH: Arch = Arch::X86_64;
 #[cfg(target_arch = "aarch64")]
-const CURRENT_ARCH: Arch = Arch::Arm64;
+pub const CURRENT_ARCH: Arch = Arch::Arm64;
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 compile_error!("updater 仅支持 x86_64 与 aarch64");
 
