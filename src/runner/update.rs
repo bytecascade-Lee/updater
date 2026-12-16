@@ -194,7 +194,7 @@ fn base_name(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-/// 未指定备份落点时的默认位置：`<target 父目录>/<target 名>.bak-<本地时间戳>`
+/// 未指定备份落点时的默认位置：`<target 父目录>/<target 名>.bak-<UTC 时间戳>`
 fn default_backup_location(target: &Path) -> PathBuf {
     let parent = target
         .parent()
