@@ -1,0 +1,130 @@
+name: Release
+
+on:
+    push:
+        tags:
+            - 'v*'
+    workflow_dispatch:
+        inputs:
+            version:
+                description: '待发布的语义化版本号，形如 0.1.0-rc.1，携带的构建元数据会被静默擦除'
+                required: true
+                type: string
+            draft:
+                description: '是否发布为草稿'
+                required: false
+                type: boolean
+                default: false
+
+permissions:
+    contents: read
+
+env:
+    PYTHONIOENCODING: utf-8
+    PYTHONPATH: ${{ github.workspace }}/scripts
+    FORCE_COLOR: 1
+
+jobs:
+    prepare:
+        name: Prepare
+        if: github.repository == 'bytecascade-Lee/updater'
+        runs-on: ubuntu-latest
+        outputs:
+            version: ${{ steps.prepare.outputs.version }}
+            draft: ${{ steps.prepare.outputs.draft }}
+            matrix: ${{ steps.prepare.outputs.matrix }}
+        steps:
+            -   name: Check out repository
+                uses: actions/checkout@v7
+
+            -   name: Set up uv
+                uses: ./.github/actions/setup
+                with:
+                    uv: true
+
+            -   name: Validate version and generate matrix
+                id: prepare
+                run: uv run --frozen ./scripts/prepare.py -v "${{ inputs.version || github.ref_name }}" ${{ inputs.draft && '--draft' || '' }}
+
+    build:
+        name: Build (${{ matrix.target }})
+        needs: prepare
+        runs-on: ${{ matrix.runner }}
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+        steps:
+            -   name: Check out repository
+                uses: actions/checkout@v7
+                with:
+                    fetch-depth: 0
+
+            -   name: Prepare platform
+                uses: ./.github/actions/platform
+                with:
+                    os: ${{ matrix.os }}
+                    arch: ${{ matrix.arch }}
+
+            -   name: Set up toolchains
+                uses: ./.github/actions/setup
+                with:
+                    uv: true
+                    node: true
+                    rust: true
+                    target: ${{ matrix.target }}
+
+            -   name: Build and package
+                env:
+                    TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+                    TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+                run: uv run --frozen ./scripts/build.py -v "${{ needs.prepare.outputs.version }}" -t ${{ matrix.target }} -m ci
+
+            -   name: Upload artifacts
+                uses: actions/upload-artifact@v7
+                with:
+                    name: release-assets-${{ matrix.target }}
+                    path: |
+                        assets/updater-*
+                        assets/artifacts-*.jsonl
+                    if-no-files-found: error
+
+    release:
+        name: Publish
+        needs: [ prepare, build ]
+        runs-on: ubuntu-latest
+        concurrency:
+            group: release
+            cancel-in-progress: false
+        permissions:
+            contents: write
+        steps:
+            -   name: Check out repository
+                uses: actions/checkout@v7
+
+            -   name: Set up toolchains
+                uses: ./.github/actions/setup
+                with:
+                    uv: true
+                    node: true
+                    cnb: true
+
+            -   name: Download artifacts
+                uses: actions/download-artifact@v8
+                with:
+                    path: assets
+                    pattern: release-assets-*
+                    merge-multiple: true
+
+            -   name: List files in assets
+                working-directory: assets
+                run: |
+                    echo "::group::assets contents"
+                    ls -alh
+                    echo "::endgroup::"
+
+            -   name: Publish to GitHub and CNB
+                env:
+                    GH_TOKEN: ${{ github.token }}
+                    CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+                run: uv run --frozen ./scripts/release.py -v "${{ needs.prepare.outputs.version }}" -m ci ${{ needs.prepare.outputs.draft == 'true' && '--draft' || '' }}
