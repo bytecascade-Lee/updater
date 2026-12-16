@@ -89,7 +89,9 @@ pub(crate) fn wait_for_exit(config: &Wait, progress: &Progress) -> Result<()> {
             "process(es) {:?} still alive, keep waiting (remaining {remaining}ms)",
             alive
         );
-        std::thread::sleep(Duration::from_millis(interval_ms));
+        // 轮询间隔大于剩余超时时间时不要睡过头，保证超时边界准确
+        let sleep = Duration::from_millis(interval_ms).min(deadline.saturating_duration_since(now));
+        std::thread::sleep(sleep);
         alive = alive_pids(&config.pids);
     }
 
