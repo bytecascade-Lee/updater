@@ -6,10 +6,12 @@ CI 准备入口
 
 计算并写入下列信息到 GITHUB_OUTPUT：
     version 规范化后的版本号
+    draft   true / false
     matrix  构建矩阵
 
 用法:
     uv run ./scripts/prepare.py -v 0.1.0
+    uv run ./scripts/prepare.py -v 0.1.0 --draft
 """
 
 import argparse
@@ -25,6 +27,7 @@ from util.sigint import graceful_sigint
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="CI 准备：版本校验与构建矩阵生成")
     _ = parser.add_argument("-v", "--version", required=True, metavar="VERSION", help="发布版本号")
+    _ = parser.add_argument("--draft", action="store_true", help="草稿发布")
     return parser.parse_args()
 
 
@@ -44,6 +47,7 @@ def main() -> int:
     version = Version.parse(args.version, erase_build_metadata=True)
     info(f"版本校验通过: {version}")
     write_output("version", str(version))
+    write_output("draft", "true" if args.draft else "false")
 
     matrix = build_matrix()
     info(f"构建矩阵: {matrix}")
