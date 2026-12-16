@@ -9,8 +9,13 @@ import hashlib
 import shutil
 from pathlib import Path
 
-from cli import cargo, uv
-from common.constant.paths import SITECUSTOMIZE_TEMPLATE_PATH, VENV_DIR
+from cli import cargo, pnpm, uv
+from common.constant.paths import (
+    NODE_MODULES_DIR,
+    SITECUSTOMIZE_TEMPLATE_PATH,
+    TAURI_BIN_DIR,
+    VENV_DIR,
+)
 from common.logger import info
 from util.fs import relative_path
 
@@ -22,6 +27,8 @@ HOOK_PATH = VENV_DIR / "sitecustomize.py"
 def problems() -> list[str]:
     """检查依赖与导入钩子是否就位，且钩子与模板内容一致"""
     result: list[str] = []
+    if not NODE_MODULES_DIR.is_dir() or not TAURI_BIN_DIR.is_dir():
+        result.append(f"Node 工具依赖未安装: {relative_path(NODE_MODULES_DIR)} 不存在；执行 `uv run ./scripts/setup.py`")
     if not VENV_DIR.is_dir():
         result.append(f"Python 虚拟环境未创建: {relative_path(VENV_DIR)} 不存在；执行 `uv run ./scripts/setup.py`")
     elif not HOOK_PATH.is_file():
@@ -29,15 +36,25 @@ def problems() -> list[str]:
     elif _digest(HOOK_PATH) != _digest(SITECUSTOMIZE_TEMPLATE_PATH):
         result.append(f"脚本导入钩子与模板不一致: {relative_path(HOOK_PATH)}；执行 `uv run ./scripts/setup.py` 覆盖")
     if not result:
-        info(f"依赖与导入钩子就位: {relative_path(VENV_DIR)}")
+        info(f"依赖与导入钩子就位: {relative_path(NODE_MODULES_DIR)}、{relative_path(VENV_DIR)}")
     return result
 
 
 def apply() -> None:
-    """Cargo -> Python -> 重建导入钩子；顺序固定，钩子必须落在虚拟环境建好之后"""
+    """Node -> Cargo -> Python -> 重建导入钩子；顺序固定，钩子必须落在虚拟环境建好之后"""
+    _install_node()
     _fetch_backend()
     _sync_python()
     _install_hook()
+
+
+def _install_node() -> None:
+    """按 lockfile 安装 pnpm 工具依赖"""
+    info("安装 Node 工具依赖: pnpm install --frozen-lockfile")
+    try:
+        pnpm.install()
+    except pnpm.PnpmError as error:
+        raise EnvError(f"Node 工具依赖安装失败: {error}") from error
 
 
 def _fetch_backend() -> None:
