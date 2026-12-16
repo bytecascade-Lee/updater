@@ -271,31 +271,27 @@ mod tests {
         assert_eq!(cfg.launch.lifecycle.stay_alive, 0);
         assert!(!cfg.runtime.headless);
 
-        let body = format!(
-            r#"{{
+        let body = r#"{
 "version": 4,
-"wait": {{ "timeout": 0, "interval": 0 }},
-"update": {{ "source": "C:/src", "target": "C:/app", "clean_before_copy": false }},
-"launch": {{ "execution": {{ "path": "C:/app/app.exe" }}, "lifecycle": {{ "capture_to_file": false }} }},
-"rollback": {{ "max_attempts": 3 }}
-}}"#
-        );
-        let cfg = parse_body(&body).unwrap();
+"wait": { "timeout": 0, "interval": 0 },
+"update": { "source": "C:/src", "target": "C:/app", "clean_before_copy": false },
+"launch": { "execution": { "path": "C:/app/app.exe" }, "lifecycle": { "capture_to_file": false } },
+"rollback": { "max_attempts": 3 }
+}"#;
+        let cfg = parse_body(body).unwrap();
         assert_eq!(cfg.wait.timeout, 0);
         assert_eq!(cfg.wait.interval, 0);
         assert!(!cfg.update.clean_before_copy);
         assert!(!cfg.launch.lifecycle.capture_to_file);
         assert_eq!(cfg.rollback.max_attempts, 3);
 
-        let body = format!(
-            r#"{{
+        let body = r#"{
 "version": 4,
-"update": {{ "source": "C:/src", "target": "C:/app" }},
-"launch": {{ "execution": {{ "path": "C:/app/app.exe" }} }},
-"rollback": {{ "max_attempts": 0 }}
-}}"#
-        );
-        expect_err(parse_body(&body), "rollback.max_attempts");
+"update": { "source": "C:/src", "target": "C:/app" },
+"launch": { "execution": { "path": "C:/app/app.exe" } },
+"rollback": { "max_attempts": 0 }
+}"#;
+        expect_err(parse_body(body), "rollback.max_attempts");
     }
 
     /// 严格解析：未知字段直接报错；`$schema` 必须放行
@@ -396,6 +392,39 @@ mod tests {
                 r#"{ "version": 4, "update": { "source": "C:/src", "target": "C:/app" }, "launch": { "execution": { "path": "C:/app/app.exe" } }, "rollback": { "fallback_executable": "app.exe" } }"#,
             ),
             "rollback.fallback_executable 必须是绝对路径",
+        );
+    }
+
+    /// 危险路径布局：卷根 target、source/target 重叠、备份落点是 target 自身或祖先
+    #[test]
+    fn dangerous_path_layouts_are_rejected() {
+        expect_err(
+            load_update(r#"{ "source": "C:/src", "target": "C:/" }"#),
+            "不能是卷根目录",
+        );
+        expect_err(
+            load_update(r#"{ "source": "C:/app", "target": "C:/app" }"#),
+            "不能相同或互为父子目录",
+        );
+        expect_err(
+            load_update(r#"{ "source": "C:/app/dist", "target": "C:/app" }"#),
+            "不能相同或互为父子目录",
+        );
+        expect_err(
+            load_update(r#"{ "source": "C:/app", "target": "C:/app/dist" }"#),
+            "不能相同或互为父子目录",
+        );
+        expect_err(
+            load_update(
+                r#"{ "source": "C:/src", "target": "C:/app", "backup": { "enabled": true, "location": "C:/app" } }"#,
+            ),
+            "不能是 update.target",
+        );
+        expect_err(
+            load_update(
+                r#"{ "source": "C:/src", "target": "C:/app", "backup": { "enabled": true, "location": "C:/" } }"#,
+            ),
+            "不能是 update.target",
         );
     }
 

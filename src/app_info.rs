@@ -1,11 +1,13 @@
 //! 应用信息：版本、目标平台与构建元数据
 
+#[cfg(mode = "dev")]
 use crate::common::paths::BUILD_INFO_PATH;
 use crate::common::sys::{Arch, CURRENT_ARCH, CURRENT_OS, OS};
 use crate::util::serde::timestamp_iso8601;
 use jiff::Timestamp;
 use semver::Version;
 use serde::{Deserialize, Serialize};
+#[cfg(mode = "dev")]
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
