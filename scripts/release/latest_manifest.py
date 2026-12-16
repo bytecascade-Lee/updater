@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from common.constant.updater import CONFIG_SCHEMA_VERSION
+from common.constant.updater import CONFIG_SCHEMA_VERSION, UPDATE_PUBKEY
 from common.entity.asset import Asset
 from common.entity.latest_manifest import Manifest, ManifestError, Payload
 from common.entity.version import Version
@@ -63,6 +63,7 @@ def build(
     source: Source,
     *,
     published_at: datetime | None = None,
+    pubkey: str = UPDATE_PUBKEY,
 ) -> Manifest:
     """把同一版本的产物按 os / arch / kind 聚合成清单实体"""
     if not assets:
@@ -84,6 +85,7 @@ def build(
         version=version,
         schema_version=CONFIG_SCHEMA_VERSION,
         published_at=published_at or datetime.now(UTC),
+        pubkey=pubkey,
         platforms=platforms,
     )
 
@@ -124,6 +126,7 @@ def to_dict(manifest: Manifest) -> dict[str, object]:
         "version": str(manifest.version),
         "schema_version": manifest.schema_version,
         "published_at": format_to_iso_8601(manifest.published_at),
+        "pubkey": manifest.pubkey,
         "platforms": platforms,
     }
 
