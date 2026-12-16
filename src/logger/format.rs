@@ -55,12 +55,7 @@ where
     S: Subscriber + for<'a> LookupSpan<'a>,
     N: for<'a> FormatFields<'a> + 'static,
 {
-    fn format_event(
-        &self,
-        ctx: &FmtContext<'_, S, N>,
-        mut writer: Writer<'_>,
-        event: &Event<'_>,
-    ) -> fmt::Result {
+    fn format_event(&self, ctx: &FmtContext<'_, S, N>, mut writer: Writer<'_>, event: &Event<'_>) -> fmt::Result {
         let meta = event.metadata();
 
         Timer.format_time(&mut writer)?;
@@ -116,10 +111,7 @@ fn crate_name(target: &str) -> &str {
 fn format_file(file: &str) -> String {
     const REGISTRY: &str = ".cargo/registry/src/";
     let normalized = file.replace('\\', "/");
-    let Some(rest) = normalized
-        .find(REGISTRY)
-        .map(|at| &normalized[at + REGISTRY.len()..])
-    else {
+    let Some(rest) = normalized.find(REGISTRY).map(|at| &normalized[at + REGISTRY.len()..]) else {
         return normalized;
     };
 
@@ -182,9 +174,7 @@ mod tests {
         assert_eq!(text.len(), 24, "应为定长 ISO 8601 串，实得 {text:?}");
         assert_eq!(&text[19..20], ".", "小数位必须存在：{text}");
         assert!(text.ends_with('Z'), "必须是无偏移的 UTC：{text}");
-        std::str::FromStr::from_str(&text)
-            .map(|_: jiff::Timestamp| ())
-            .unwrap();
+        std::str::FromStr::from_str(&text).map(|_: jiff::Timestamp| ()).unwrap();
     }
 
     /// 整行形状
@@ -194,10 +184,7 @@ mod tests {
 
         assert!(line.starts_with("20"), "{line}");
         assert_eq!(&line[24..25], " ", "时间后应紧跟一个空格：{line}");
-        assert!(
-            line.contains("[WARNING]"),
-            "级别应写作 WARNING 并带方括号：{line}"
-        );
+        assert!(line.contains("[WARNING]"), "级别应写作 WARNING 并带方括号：{line}");
         assert!(!line.contains("[WARN]"), "不应出现 Rust 的短名：{line}");
 
         let thread = std::thread::current().name().unwrap_or_default().to_owned();
@@ -205,10 +192,7 @@ mod tests {
         assert!(line.contains(&thread), "应标明线程名：{line}");
         assert!(!line.contains("ThreadId"), "只要线程名，不要 ThreadId：{line}");
         assert!(line.contains(" updater "), "target 应只留 crate 段：{line}");
-        assert!(
-            line.contains("src/logger/format.rs:"),
-            "位置应为正斜杠相对路径：{line}"
-        );
+        assert!(line.contains("src/logger/format.rs:"), "位置应为正斜杠相对路径：{line}");
         assert!(line.contains("already exists"), "正文应完整：{line}");
         assert!(line.contains("student=1"), "字段应保留：{line}");
         assert!(line.ends_with('\n'), "每行以换行收尾：{line:?}");
@@ -232,10 +216,7 @@ mod tests {
     #[test]
     fn ansi_only_on_demand() {
         let colored = render(true, || tracing::warn!("x"));
-        assert!(
-            colored.contains("\x1b[33m[WARNING]"),
-            "WARN 应为黄色：{colored:?}"
-        );
+        assert!(colored.contains("\x1b[33m[WARNING]"), "WARN 应为黄色：{colored:?}");
 
         let plain = render(false, || tracing::warn!("x"));
         assert!(!plain.contains('\x1b'), "无色输出不应含转义序列：{plain:?}");

@@ -89,11 +89,11 @@ def release_ci(version: Version, draft: bool) -> None:
         raise ReleaseError(f"发布鉴权失败: {err}") from err
 
     discovered = release_assets.load(ASSETS_DIR, version, Mode.CI)
-    publish_at = datetime.now(UTC)
+    published_at = datetime.now(UTC)
 
     manifests = {
         source: latest_manifest.write(
-            latest_manifest.build(version, discovered, source, publish_at=publish_at),
+            latest_manifest.build(version, discovered, source, published_at=published_at),
             ASSETS_DIR / Manifest.name(source),
         )
         for source in RELEASE_SOURCES

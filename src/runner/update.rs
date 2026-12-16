@@ -9,11 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// 执行更新阶段，返回实际使用的备份目录（备份未启用时 `None`）
-pub(crate) fn execute(
-    update: &Update,
-    log_file: Option<&Path>,
-    progress: &Progress,
-) -> Result<Option<PathBuf>> {
+pub(crate) fn execute(update: &Update, log_file: Option<&Path>, progress: &Progress) -> Result<Option<PathBuf>> {
     tracing::info!(
         "update stage started: source={} target={} clean_before_copy={} backup_enabled={}",
         update.source.display(),
@@ -60,32 +56,16 @@ pub(crate) fn execute(
         if let Some(log_file) = log_file {
             exclude.push(log_file.to_path_buf());
         }
-        tracing::info!(
-            "backing up {} -> {}",
-            update.target.display(),
-            location.display()
-        );
+        tracing::info!("backing up {} -> {}", update.target.display(), location.display());
         progress.update(format!(
             "[update] backing up {} -> {}",
             update.target.display(),
             location.display()
         ));
-        copy_dir(&update.target, &location, &exclude).with_context(|| {
-            format!(
-                "backup {} -> {}",
-                update.target.display(),
-                location.display()
-            )
-        })?;
-        tracing::info!(
-            "backup completed: {} -> {}",
-            update.target.display(),
-            location.display()
-        );
-        progress.update(format!(
-            "[update] backup done: {}",
-            base_name(&location)
-        ));
+        copy_dir(&update.target, &location, &exclude)
+            .with_context(|| format!("backup {} -> {}", update.target.display(), location.display()))?;
+        tracing::info!("backup completed: {} -> {}", update.target.display(), location.display());
+        progress.update(format!("[update] backup done: {}", base_name(&location)));
         Some(location)
     } else {
         None
@@ -103,40 +83,21 @@ pub(crate) fn execute(
             update.target.display(),
             update.preserve.len()
         ));
-        clean_target(
-            &update.target,
-            &update.preserve,
-            self_path.as_deref(),
-            log_file,
-        )
-        .with_context(|| format!("clean {}", update.target.display()))?;
+        clean_target(&update.target, &update.preserve, self_path.as_deref(), log_file)
+            .with_context(|| format!("clean {}", update.target.display()))?;
         tracing::info!("clean completed: {}", update.target.display());
     }
 
     // 4. 拷贝
-    tracing::info!(
-        "copying {} -> {}",
-        update.source.display(),
-        update.target.display()
-    );
+    tracing::info!("copying {} -> {}", update.source.display(), update.target.display());
     progress.update(format!(
         "[update] copying {} -> {}",
         update.source.display(),
         update.target.display()
     ));
     sync_source_to_target(&update.source, &update.target, &update.preserve, log_file)
-        .with_context(|| {
-            format!(
-                "copy {} -> {}",
-                update.source.display(),
-                update.target.display()
-            )
-        })?;
-    tracing::info!(
-        "copy completed: {} -> {}",
-        update.source.display(),
-        update.target.display()
-    );
+        .with_context(|| format!("copy {} -> {}", update.source.display(), update.target.display()))?;
+    tracing::info!("copy completed: {} -> {}", update.source.display(), update.target.display());
     Ok(backup_location)
 }
 
@@ -148,10 +109,7 @@ pub(crate) fn cleanup_backup(update: &Update, backup: Option<&Path>, progress: &
         return;
     };
     if backup.parent().is_none_or(|parent| parent == backup) {
-        tracing::warn!(
-            "skip backup cleanup: {} looks like a volume root",
-            backup.display()
-        );
+        tracing::warn!("skip backup cleanup: {} looks like a volume root", backup.display());
         return;
     }
     if is_inside(&update.target, backup) {
@@ -163,27 +121,18 @@ pub(crate) fn cleanup_backup(update: &Update, backup: Option<&Path>, progress: &
         return;
     }
     if fs::metadata(backup).is_err() {
-        tracing::info!(
-            "backup cleanup skipped: {} is not accessible",
-            backup.display()
-        );
+        tracing::info!("backup cleanup skipped: {} is not accessible", backup.display());
         return;
     }
     progress.update(format!("[cleanup] removing backup {}", backup.display()));
     match fs::remove_dir_all(backup) {
         Ok(()) => {
             tracing::info!("backup cleanup completed: {} removed", backup.display());
-            progress.update(format!(
-                "[cleanup] backup removed: {}",
-                base_name(backup)
-            ));
+            progress.update(format!("[cleanup] backup removed: {}", base_name(backup)));
         }
         Err(error) => {
             tracing::warn!("backup cleanup failed for {}: {error}", backup.display());
-            progress.update(format!(
-                "[cleanup] backup removal failed: {}",
-                backup.display()
-            ));
+            progress.update(format!("[cleanup] backup removal failed: {}", backup.display()));
         }
     }
 }
@@ -204,9 +153,7 @@ fn default_backup_location(target: &Path) -> PathBuf {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "target".to_owned());
-    let stamp = jiff::Timestamp::now()
-        .strftime("%Y%m%d%H%M%S")
-        .to_string();
+    let stamp = jiff::Timestamp::now().strftime("%Y%m%d%H%M%S").to_string();
     parent.join(format!("{base}.bak-{stamp}"))
 }
 
@@ -250,12 +197,7 @@ fn copy_file(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn clean_target(
-    target: &Path,
-    preserve: &[PathBuf],
-    self_path: Option<&Path>,
-    log_file: Option<&Path>,
-) -> Result<()> {
+fn clean_target(target: &Path, preserve: &[PathBuf], self_path: Option<&Path>, log_file: Option<&Path>) -> Result<()> {
     let self_norm = self_path.map(normalize);
     let log_norm = log_file.map(normalize);
     remove_tree(target, preserve, self_norm.as_deref(), log_norm.as_deref())
@@ -263,12 +205,7 @@ fn clean_target(
 
 /// 递归删除 `dir` 下的内容；命中保留集合、updater 自身或日志文件的路径不删除
 /// （目录保留整树）。`dir` 自身不删除；仅当被清空后由父级删除。
-fn remove_tree(
-    dir: &Path,
-    preserve: &[PathBuf],
-    self_norm: Option<&str>,
-    log_norm: Option<&str>,
-) -> Result<()> {
+fn remove_tree(dir: &Path, preserve: &[PathBuf], self_norm: Option<&str>, log_norm: Option<&str>) -> Result<()> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -278,10 +215,7 @@ fn remove_tree(
         let entry = entry.with_context(|| format!("读取目录项 {}", dir.display()))?;
         let path = entry.path();
         let norm = normalize(&path);
-        if self_norm == Some(norm.as_str())
-            || path_in_set(&path, preserve)
-            || log_norm == Some(norm.as_str())
-        {
+        if self_norm == Some(norm.as_str()) || path_in_set(&path, preserve) || log_norm == Some(norm.as_str()) {
             continue;
         }
         let file_type = entry
@@ -305,22 +239,12 @@ fn remove_tree(
 
 /// 将 source 同步到 target；目标路径命中 preserve 且已存在时跳过写入，
 /// 命中 updater 日志文件的路径不写入。
-fn sync_source_to_target(
-    source: &Path,
-    target: &Path,
-    preserve: &[PathBuf],
-    log_file: Option<&Path>,
-) -> Result<()> {
+fn sync_source_to_target(source: &Path, target: &Path, preserve: &[PathBuf], log_file: Option<&Path>) -> Result<()> {
     let log_norm = log_file.map(normalize);
     sync_dir(source, target, preserve, log_norm.as_deref())
 }
 
-fn sync_dir(
-    source: &Path,
-    target: &Path,
-    preserve: &[PathBuf],
-    log_norm: Option<&str>,
-) -> Result<()> {
+fn sync_dir(source: &Path, target: &Path, preserve: &[PathBuf], log_norm: Option<&str>) -> Result<()> {
     let metadata = fs::metadata(source).with_context(|| format!("读取 {}", source.display()))?;
     if !metadata.is_dir() {
         bail!("update.source {} 不是目录", source.display());
@@ -339,17 +263,11 @@ fn sync_dir(
         }
         let target_norm = normalize(&target_path);
         if log_norm == Some(target_norm.as_str()) {
-            tracing::warn!(
-                "skip writing {}: it is the updater log file",
-                target_path.display()
-            );
+            tracing::warn!("skip writing {}: it is the updater log file", target_path.display());
             continue;
         }
         if path_in_set(&target_path, preserve) && target_path.exists() {
-            tracing::warn!(
-                "skip writing {}: preserved and already exists",
-                target_path.display()
-            );
+            tracing::warn!("skip writing {}: preserved and already exists", target_path.display());
             continue;
         }
         copy_file(&source_path, &target_path)?;
@@ -365,8 +283,7 @@ mod tests {
     use crate::progress::Progress;
 
     fn scratch(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-        let root = std::path::PathBuf::from(TEST_DATA_PATH)
-            .join(format!("updater-update-{tag}-{}", std::process::id()));
+        let root = std::path::PathBuf::from(TEST_DATA_PATH).join(format!("updater-update-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let dir = root.join("x");
@@ -410,17 +327,12 @@ mod tests {
         };
         let log_file = target.join("updater.log");
 
-        let location = execute(&config, Some(&log_file), &Progress::new(false))
-            .unwrap()
-            .unwrap();
+        let location = execute(&config, Some(&log_file), &Progress::new(false)).unwrap().unwrap();
         assert_eq!(location, backup);
         assert_eq!(fs::read_to_string(backup.join("app.exe")).unwrap(), "old");
         assert_eq!(fs::read_to_string(backup.join("keep.txt")).unwrap(), "keep");
         assert!(!backup.join("temp").exists(), "排除集合应跳过整个子树");
-        assert!(
-            !backup.join("updater.log").exists(),
-            "运行中的更新器日志文件应被隐式排除"
-        );
+        assert!(!backup.join("updater.log").exists(), "运行中的更新器日志文件应被隐式排除");
 
         assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "new");
         assert!(!target.join("keep.txt").exists(), "未保留的旧文件应被清理");
@@ -448,9 +360,7 @@ mod tests {
             cleanup_on_success: true,
         };
 
-        let backup = execute(&config, None, &Progress::new(false))
-            .unwrap()
-            .unwrap();
+        let backup = execute(&config, None, &Progress::new(false)).unwrap().unwrap();
         assert!(backup.exists());
         cleanup_backup(&config, Some(&backup), &Progress::new(false));
         assert!(!backup.exists());
@@ -475,11 +385,7 @@ mod tests {
         // 空备份位置与不存在的备份都静默跳过
         cleanup_backup(&config, None, &Progress::new(false));
         config.backup.location = None;
-        cleanup_backup(
-            &config,
-            Some(&root.join("missing")),
-            &Progress::new(false),
-        );
+        cleanup_backup(&config, Some(&root.join("missing")), &Progress::new(false));
         let _ = fs::remove_dir_all(root);
     }
 }

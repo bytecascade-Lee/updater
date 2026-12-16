@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+# -*- coding: UTF-8 -*-
+
+"""
+CI 准备入口
+
+计算并写入下列信息到 GITHUB_OUTPUT：
+    version 规范化后的版本号
+    matrix  构建矩阵
+
+用法:
+    uv run ./scripts/prepare.py -v 0.1.0
+"""
+
+import argparse
+import os
+import sys
+
+from common.entity.version import Version, VersionError
+from common.logger import error, info, warning
+from prepare.matrix import MatrixError, build_matrix
+from util.sigint import graceful_sigint
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="CI 准备：版本校验与构建矩阵生成")
+    _ = parser.add_argument("-v", "--version", required=True, metavar="VERSION", help="发布版本号")
+    return parser.parse_args()
+
+
+def write_output(key: str, value: str) -> None:
+    output_file = os.environ.get("GITHUB_OUTPUT")
+    if not output_file:
+        warning(f"未设置 GITHUB_OUTPUT，跳过对键值对 '{key}={value}' 输出的写入")
+        return
+    with open(output_file, "a", encoding="utf-8") as file:
+        _ = file.write(f"{key}={value}\n")
+        info(f"追加 GitHub 输出内容 '{key}={value}' 到 {str(output_file)!r}")
+
+
+def main() -> int:
+    args = parse_args()
+
+    version = Version.parse(args.version, erase_build_metadata=True)
+    info(f"版本校验通过: {version}")
+    write_output("version", str(version))
+
+    matrix = build_matrix()
+    info(f"构建矩阵: {matrix}")
+    write_output("matrix", matrix)
+
+    return 0
+
+
+if __name__ == "__main__":
+    with graceful_sigint() as is_interrupted:
+        try:
+            sys.exit(main())
+        except (VersionError, MatrixError) as e:
+            if not is_interrupted():
+                error(f"准备失败: {e}")
+                sys.exit(1)

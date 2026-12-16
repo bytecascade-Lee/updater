@@ -75,7 +75,7 @@ class Manifest:
         if self.schema_version != CONFIG_SCHEMA_VERSION:
             raise ManifestError(f"schema_version 必须是 {CONFIG_SCHEMA_VERSION}，实际 {self.schema_version!r}")
         if not isinstance(self.published_at, datetime) or self.published_at.tzinfo is None:
-            raise ManifestError(f"publish_at 必须是带时区的 datetime: {self.published_at!r}")
+            raise ManifestError(f"published_at 必须是带时区的 datetime: {self.published_at!r}")
         if not self.platforms:
             raise ManifestError("platforms 不能为空")
 
@@ -93,7 +93,9 @@ class Manifest:
                     if not isinstance(kind, Kind):
                         raise ManifestError(f"platforms.{os_name.value}.{arch.value} 的键必须是 Kind: {kind!r}")
                     if not isinstance(payload, Payload):
-                        raise ManifestError(f"platforms.{os_name.value}.{arch.value}.{kind} 必须是 Payload: {payload!r}")
+                        raise ManifestError(
+                            f"platforms.{os_name.value}.{arch.value}.{kind} 必须是 Payload: {payload!r}"
+                        )
 
     @staticmethod
     def name(source: Source) -> str:

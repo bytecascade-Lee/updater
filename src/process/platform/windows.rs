@@ -5,8 +5,8 @@ use std::os::windows::process::CommandExt;
 use std::process::Command;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, GetLastError};
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, DETACHED_PROCESS, GetExitCodeProcess, OpenProcess,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+    CREATE_NO_WINDOW, DETACHED_PROCESS, GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_TERMINATE, TerminateProcess,
 };
 
 /// 进程仍在运行时的退出码（`GetExitCodeProcess` 返回 0x103）

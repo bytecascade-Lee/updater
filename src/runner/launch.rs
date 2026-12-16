@@ -26,8 +26,7 @@ pub(crate) fn execute(config: &Launch, progress: &Progress) -> Result<()> {
     let execution = &config.execution;
 
     // 启动前检查 path 存在
-    fs::metadata(&execution.path)
-        .with_context(|| format!("launch path {}", execution.path.display()))?;
+    fs::metadata(&execution.path).with_context(|| format!("launch path {}", execution.path.display()))?;
 
     let (program, args): (PathBuf, Vec<OsString>) = match execution.mode {
         ExecutionMode::Direct => (
@@ -39,12 +38,7 @@ pub(crate) fn execute(config: &Launch, progress: &Progress) -> Result<()> {
                 bail!("launch.execution.interpreter is empty in interpreted mode");
             }
             // 拼接顺序：[interpreter...] [path] [context.args...]
-            let mut args: Vec<OsString> = execution
-                .interpreter
-                .iter()
-                .skip(1)
-                .map(OsString::from)
-                .collect();
+            let mut args: Vec<OsString> = execution.interpreter.iter().skip(1).map(OsString::from).collect();
             args.push(execution.path.as_os_str().to_os_string());
             args.extend(config.context.args.iter().map(OsString::from));
             (PathBuf::from(&execution.interpreter[0]), args)
@@ -90,23 +84,13 @@ pub(crate) fn execute(config: &Launch, progress: &Progress) -> Result<()> {
         // 分离模式：不继承控制台，启动后立即返回，不等待
         process::configure_detached(&mut command);
         let child = command.spawn().context("start detached process")?;
-        tracing::info!(
-            "launched detached process (pid {}); updater exits",
-            child.id()
-        );
-        progress.update(format!(
-            "[launch] process {} launched (detached)",
-            child.id()
-        ));
+        tracing::info!("launched detached process (pid {}); updater exits", child.id());
+        progress.update(format!("[launch] process {} launched (detached)", child.id()));
         return Ok(());
     }
 
     let mut child = command.spawn().context("start process")?;
-    tracing::info!(
-        "launched process (pid {}) in stay-alive mode ({}ms)",
-        child.id(),
-        stay_alive
-    );
+    tracing::info!("launched process (pid {}) in stay-alive mode ({}ms)", child.id(), stay_alive);
     progress.update(format!(
         "[launch] process {} running (stay_alive={}ms)",
         child.id(),
@@ -134,9 +118,7 @@ pub(crate) fn execute(config: &Launch, progress: &Progress) -> Result<()> {
                     break if status.success() {
                         Ok(())
                     } else {
-                        Err(anyhow::anyhow!(
-                            "process exited with error before {stay_alive}ms: {status}"
-                        ))
+                        Err(anyhow::anyhow!("process exited with error before {stay_alive}ms: {status}"))
                     };
                 }
                 None => {
@@ -155,9 +137,7 @@ pub(crate) fn execute(config: &Launch, progress: &Progress) -> Result<()> {
                 "stay_alive {stay_alive}ms elapsed; updater exits, process (pid {}) keeps running",
                 child.id()
             );
-            progress.update(format!(
-                "[launch] stay_alive {stay_alive}ms elapsed, updater exits"
-            ));
+            progress.update(format!("[launch] stay_alive {stay_alive}ms elapsed, updater exits"));
         }
         result
     };
@@ -204,8 +184,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir = PathBuf::from(TEST_DATA_PATH)
-            .join(format!("updater-launch-{tag}-{}", std::process::id()));
+        let dir = PathBuf::from(TEST_DATA_PATH).join(format!("updater-launch-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -260,7 +239,9 @@ mod tests {
     fn wait_mode_success_and_failure_follow_exit_status() {
         execute(&launch(shell("exit 0"), -1), &Progress::new(false)).unwrap();
 
-        let error = execute(&launch(shell("exit 1"), -1), &Progress::new(false)).unwrap_err().to_string();
+        let error = execute(&launch(shell("exit 1"), -1), &Progress::new(false))
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("process exited with error"), "{error}");
     }
 
@@ -268,7 +249,9 @@ mod tests {
     fn guarded_mode_exits_early_with_child_status() {
         execute(&launch(shell("exit 0"), 5000), &Progress::new(false)).unwrap();
 
-        let error = execute(&launch(shell("exit 2"), 5000), &Progress::new(false)).unwrap_err().to_string();
+        let error = execute(&launch(shell("exit 2"), 5000), &Progress::new(false))
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("exited with error before"), "{error}");
     }
 
@@ -282,11 +265,7 @@ mod tests {
             execution: Execution {
                 mode: ExecutionMode::Interpreted,
                 path: script,
-                interpreter: vec![
-                    cmd_exe().to_string_lossy().into_owned(),
-                    "/c".to_owned(),
-                    "echo".to_owned(),
-                ],
+                interpreter: vec![cmd_exe().to_string_lossy().into_owned(), "/c".to_owned(), "echo".to_owned()],
             },
             context: Context::default(),
             lifecycle: Lifecycle {

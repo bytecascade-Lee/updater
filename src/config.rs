@@ -38,10 +38,7 @@ impl fmt::Display for Error {
             Self::Version { found, supported } => {
                 let supported_value = i64::from(*supported);
                 if *found > supported_value {
-                    write!(
-                        f,
-                        "配置结构版本 {found} 过新：此更新器仅支持版本 {supported}，请升级更新器"
-                    )
+                    write!(f, "配置结构版本 {found} 过新：此更新器仅支持版本 {supported}，请升级更新器")
                 } else {
                     write!(
                         f,

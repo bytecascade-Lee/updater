@@ -19,13 +19,13 @@ class SupportTableError(Exception):
 SUPPORTED_TARGETS: tuple[SupportedTarget, ...] = (
     SupportedTarget(
         target=Target("x86_64-pc-windows-msvc"),
-        actions=frozenset({Action.BUILD, Action.RELEASE}),
+        actions=frozenset({Action.BUILD, Action.RELEASE, Action.TEST, Action.CHECK}),
         kinds=frozenset({Kind.PORTABLE}),
         runner="windows-latest",
     ),
     SupportedTarget(
         target=Target("aarch64-pc-windows-msvc"),
-        actions=frozenset({Action.BUILD, Action.RELEASE}),
+        actions=frozenset({Action.BUILD, Action.RELEASE, Action.CHECK}),
         kinds=frozenset({Kind.PORTABLE}),
         runner="windows-latest",
     ),
@@ -70,7 +70,8 @@ def validate() -> None:
         prefix = _RUNNER_PREFIXES[entry.target.os]
         if not entry.runner.startswith(prefix):
             raise SupportTableError(
-                f"{triple!r} 的 runner {entry.runner!r} 与目标系统 {entry.target.os.value!r} 不匹配，应以 {prefix!r} 开头"
+                f"{triple!r} 的 runner {entry.runner!r} 与目标系统 {entry.target.os.value!r} "
+                f"不匹配，应以 {prefix!r} 开头"
             )
 
 

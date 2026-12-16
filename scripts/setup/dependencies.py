@@ -28,7 +28,9 @@ def problems() -> list[str]:
     """检查依赖与导入钩子是否就位，且钩子与模板内容一致"""
     result: list[str] = []
     if not NODE_MODULES_DIR.is_dir() or not TAURI_BIN_DIR.is_dir():
-        result.append(f"Node 工具依赖未安装: {relative_path(NODE_MODULES_DIR)} 不存在；执行 `uv run ./scripts/setup.py`")
+        result.append(
+            f"Node 工具依赖未安装: {relative_path(NODE_MODULES_DIR)} 不存在；执行 `uv run ./scripts/setup.py`"
+        )
     if not VENV_DIR.is_dir():
         result.append(f"Python 虚拟环境未创建: {relative_path(VENV_DIR)} 不存在；执行 `uv run ./scripts/setup.py`")
     elif not HOOK_PATH.is_file():

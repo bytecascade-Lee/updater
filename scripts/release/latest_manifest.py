@@ -62,7 +62,7 @@ def build(
     assets: Sequence[Asset],
     source: Source,
     *,
-    publish_at: datetime | None = None,
+    published_at: datetime | None = None,
 ) -> Manifest:
     """把同一版本的产物按 os / arch / kind 聚合成清单实体"""
     if not assets:
@@ -83,7 +83,7 @@ def build(
     return Manifest(
         version=version,
         schema_version=CONFIG_SCHEMA_VERSION,
-        publish_at=publish_at or datetime.now(UTC),
+        published_at=published_at or datetime.now(UTC),
         platforms=platforms,
     )
 

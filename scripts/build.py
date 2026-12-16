@@ -23,8 +23,8 @@ from common.constant.paths import ASSETS_DIR, LOCAL_RELEASE_DIR
 from common.entity.target import Target, UnsupportedTargetError
 from common.entity.version import Version, VersionError
 from common.enums.action import Action
-from common.enums.kind import Kind, KindOSError
 from common.enums.arch import ArchTypeError
+from common.enums.kind import Kind, KindOSError
 from common.enums.mode import Mode
 from common.enums.os import OSTypeError
 from common.logger import error, info

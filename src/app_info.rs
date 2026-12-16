@@ -41,8 +41,7 @@ pub struct AppInfo {
 #[cfg(mode = "dev")]
 fn raw() -> String {
     let path = PathBuf::from(BUILD_INFO_PATH);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("读取 {} 失败：{e}；请先运行 codegen 脚本", path.display()))
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("读取 {} 失败：{e}；请先运行 codegen 脚本", path.display()))
 }
 
 #[cfg(mode = "prod")]
@@ -51,9 +50,8 @@ fn raw() -> &'static str {
 }
 
 fn load() -> AppInfo {
-    let build_info: BuildInfo = serde_json::from_str(&raw()).unwrap_or_else(|e| {
-        panic!("解析构建元数据失败：{e}；build_info.json 与 BuildInfo 不一致，请重新运行 codegen 脚本")
-    });
+    let build_info: BuildInfo = serde_json::from_str(&raw())
+        .unwrap_or_else(|e| panic!("解析构建元数据失败：{e}；build_info.json 与 BuildInfo 不一致，请重新运行 codegen 脚本"));
 
     AppInfo {
         version: Version::parse(env!("CARGO_PKG_VERSION")).unwrap(),

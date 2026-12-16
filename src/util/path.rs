@@ -77,10 +77,7 @@ mod tests {
 
     #[test]
     fn normalizes_unc_paths() {
-        assert_eq!(
-            normalize(Path::new(r"\\Server\Share\Dir")),
-            "//server/share/dir"
-        );
+        assert_eq!(normalize(Path::new(r"\\Server\Share\Dir")), "//server/share/dir");
         assert_eq!(normalize(Path::new(r"\\Server\Share")), "//server/share/");
     }
 

@@ -110,10 +110,7 @@ impl Write for Writer {
             let mut lines = Vec::new();
             while let Some(position) = pending.iter().position(|&byte| byte == b'\n') {
                 let mut line: Vec<u8> = pending.drain(..=position).collect();
-                while line
-                    .last()
-                    .is_some_and(|&byte| byte == b'\r' || byte == b'\n')
-                {
+                while line.last().is_some_and(|&byte| byte == b'\r' || byte == b'\n') {
                     line.pop();
                 }
                 lines.push(String::from_utf8_lossy(&line).into_owned());
@@ -154,8 +151,7 @@ mod tests {
     }
 
     fn scratch(tag: &str) -> (PathBuf, PathBuf) {
-        let dir = PathBuf::from(TEST_DATA_PATH)
-            .join(format!("updater-capture-{tag}-{}", std::process::id()));
+        let dir = PathBuf::from(TEST_DATA_PATH).join(format!("updater-capture-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("run.log");
@@ -174,11 +170,7 @@ mod tests {
     }
 
     fn open_file(path: &PathBuf) -> Arc<Mutex<File>> {
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .unwrap();
+        let file = OpenOptions::new().create(true).append(true).open(path).unwrap();
         Arc::new(Mutex::new(file))
     }
 
@@ -261,7 +253,10 @@ mod tests {
         writer.write_all(b"hello\n").unwrap();
 
         let console_text = take(&buffer);
-        assert!(console_text.contains("[INFO]") && console_text.ends_with("hello\n"), "{console_text:?}");
+        assert!(
+            console_text.contains("[INFO]") && console_text.ends_with("hello\n"),
+            "{console_text:?}"
+        );
         assert!(fs::read_to_string(&path).unwrap().is_empty());
         let _ = fs::remove_dir_all(dir);
     }
