@@ -7,6 +7,7 @@ cargo 命令封装
 
 from cli.tool import Timeout, Tool
 from common.constant.paths import PROJECT_BASE_DIR
+from common.entity.target import Target
 
 
 class CargoError(Exception):
@@ -34,3 +35,9 @@ def fetch() -> None:
     """下载 Cargo 依赖：`cargo fetch --locked`"""
     args = ["fetch", "--locked"]
     _ = TOOL.run(args, timeout=Timeout.NETWORK)
+
+
+def build(target: Target) -> None:
+    """构建 release 二进制：`cargo build --release --locked --target <triple>`"""
+    args = ["build", "--release", "--locked", "--target", target.triple]
+    _ = TOOL.run(args, timeout=Timeout.EXTENDED)
