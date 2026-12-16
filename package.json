@@ -1,0 +1,10 @@
+{
+  "name": "updater",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "packageManager": "pnpm@12.15.0",
+  "devDependencies": {
+    "@tauri-apps/cli": "=2.13.0"
+  }
+}
