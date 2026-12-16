@@ -3,10 +3,6 @@
 
 """
 构造并写出 latest-*.json
-
-清单顶层字段全部为 snake_case：
-    version / schema_version / publish_at / platforms
-平台 / 架构 / 载荷字段沿用 rollcaller 的 platforms 分组。
 """
 
 import json
@@ -127,7 +123,7 @@ def to_dict(manifest: Manifest) -> dict[str, object]:
     return {
         "version": str(manifest.version),
         "schema_version": manifest.schema_version,
-        "publish_at": format_to_iso_8601(manifest.publish_at),
+        "published_at": format_to_iso_8601(manifest.published_at),
         "platforms": platforms,
     }
 

@@ -3,13 +3,10 @@
 
 """
 更新清单实体
-
-清单顶层使用 snake_case，结构沿用 rollcaller 的 platforms 分组：
-
     {
       "version": "0.4.0",
       "schema_version": 4,
-      "publish_at": "2026-...",
+      "published_at": "2026-...",
       "platforms": {
         "windows": {
           "x86_64": {
@@ -69,7 +66,7 @@ class Manifest:
 
     version: Version
     schema_version: int
-    publish_at: datetime
+    published_at: datetime
     platforms: dict[OS, dict[Arch, dict[Kind, Payload]]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -77,8 +74,8 @@ class Manifest:
             raise ManifestError(f"version 类型必须是 Version: {self.version!r}")
         if self.schema_version != CONFIG_SCHEMA_VERSION:
             raise ManifestError(f"schema_version 必须是 {CONFIG_SCHEMA_VERSION}，实际 {self.schema_version!r}")
-        if not isinstance(self.publish_at, datetime) or self.publish_at.tzinfo is None:
-            raise ManifestError(f"publish_at 必须是带时区的 datetime: {self.publish_at!r}")
+        if not isinstance(self.published_at, datetime) or self.published_at.tzinfo is None:
+            raise ManifestError(f"publish_at 必须是带时区的 datetime: {self.published_at!r}")
         if not self.platforms:
             raise ManifestError("platforms 不能为空")
 
