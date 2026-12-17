@@ -347,7 +347,7 @@ mod tests {
   "restore": true,
   "launch": {
     "execution": { "path": "C:/app/old.exe" },
-    "context": { "args": ["--rollback"] }
+    "context": { "args": ["--recovery"] }
   },
   "max_attempts": 2
 }
@@ -358,12 +358,12 @@ mod tests {
         let recovery_launch = cfg.recovery.launch.as_ref().unwrap();
         assert_eq!(recovery_launch.execution.path, PathBuf::from("C:/app/old.exe"));
         assert_eq!(recovery_launch.context.workspace, None);
-        assert_eq!(recovery_launch.context.args, Some(vec!["--rollback".to_owned()]));
+        assert_eq!(recovery_launch.context.args, Some(vec!["--recovery".to_owned()]));
         assert_eq!(recovery_launch.context.env, None);
 
         let resolved = recovery_launch.resolve_context(base);
         assert_eq!(resolved.workspace, Some(PathBuf::from("C:/app")));
-        assert_eq!(resolved.args, Some(vec!["--rollback".to_owned()]));
+        assert_eq!(resolved.args, Some(vec!["--recovery".to_owned()]));
         assert_eq!(
             resolved.env,
             Some(BTreeMap::from([
