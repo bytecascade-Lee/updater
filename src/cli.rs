@@ -20,7 +20,7 @@ const LABEL_WIDTH: usize = 16;
 
 const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
-/// 更新流程占用 2..=5（wait/update/launch/rollback），用法错误用 1 以免与阶段失败混淆
+/// 更新流程占用 2..=5（wait/update/launch/recovery），用法错误用 1 以免与阶段失败混淆
 const EXIT_USAGE: i32 = 1;
 
 /// 解析 argv；命中命令则打印后退出，否则返回配置文件路径
@@ -139,8 +139,8 @@ fn help_text() -> String {
     let _ = writeln!(out, "  1  用法错误、配置错误或运行失败");
     let _ = writeln!(out, "  2  wait 阶段失败");
     let _ = writeln!(out, "  3  update 阶段失败");
-    let _ = writeln!(out, "  4  launch 阶段失败（含回滚成功）");
-    let _ = writeln!(out, "  5  rollback 阶段失败");
+    let _ = writeln!(out, "  4  launch 阶段失败（含恢复成功）");
+    let _ = writeln!(out, "  5  recovery 阶段失败");
     out
 }
 
