@@ -1,4 +1,4 @@
-//! rollback 阶段：还原备份并启动旧进程
+//! recovery 阶段：还原备份并启动回滚进程
 
 use crate::config::Config;
 use crate::process;
@@ -6,54 +6,60 @@ use crate::progress::Progress;
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
-/// 还原备份并启动旧进程（始终分离，忽略生命周期配置，重试 `max_attempts` 次）
+/// 还原备份并按 `recovery.launch` 启动旧进程（始终分离，重试 `max_attempts` 次）
 pub(crate) fn execute(config: &Config, backup: Option<&Path>, progress: &Progress) -> Result<()> {
-    let backup = match backup {
-        Some(backup) => backup,
-        None => bail!("backup location is empty; nothing to restore"),
-    };
     tracing::info!(
-        "rollback stage started: restore={} fallback={:?} max_attempts={}",
-        backup.display(),
-        config.rollback.fallback_executable,
-        config.rollback.max_attempts
+        "recovery stage started: restore={} launch={:?} max_attempts={}",
+        config.recovery.restore,
+        config
+            .recovery
+            .launch
+            .as_ref()
+            .map(|launch| launch.execution.path.display().to_string()),
+        config.recovery.max_attempts
     );
-    fs::metadata(backup).with_context(|| format!("backup location {}", backup.display()))?;
 
-    // 1. 还原：备份为完整复制，回滚亦为完整复制
-    progress.update(format!(
-        "[rollback] restoring {} -> {}",
-        backup.display(),
-        config.update.target.display()
-    ));
-    super::update::copy_dir_skipping_dst(backup, &config.update.target, &config.update.preserve)
-        .with_context(|| format!("restore {} -> {}", backup.display(), config.update.target.display()))?;
-    tracing::info!("restored {} -> {}", backup.display(), config.update.target.display());
-    progress.update("[rollback] backup restored");
+    // 1. 还原：备份为完整复制，恢复亦为完整复制，preserve 目录保持现状
+    if config.recovery.restore {
+        let backup = match backup {
+            Some(backup) => backup,
+            None => bail!("backup location is empty; nothing to restore"),
+        };
+        fs::metadata(backup).with_context(|| format!("backup location {}", backup.display()))?;
+        let preserve = config.update.preserve_paths();
+        progress.update(format!(
+            "[recovery] restoring {} -> {}",
+            backup.display(),
+            config.update.target.display()
+        ));
+        super::update::copy_dir_skipping_dst(backup, &config.update.target, &preserve)
+            .with_context(|| format!("restore {} -> {}", backup.display(), config.update.target.display()))?;
+        tracing::info!("restored {} -> {}", backup.display(), config.update.target.display());
+        progress.update("[recovery] backup restored");
+    }
 
-    // 2. 启动旧进程（fallback 为空时仅还原，不启动任何进程）
-    let Some(fallback) = &config.rollback.fallback_executable else {
-        tracing::warn!("fallback_executable is empty; backup restored, no process launched");
+    // 2. 启动旧进程（recovery.launch 为空时仅还原，不启动任何进程）
+    let Some(recovery_launch) = &config.recovery.launch else {
+        tracing::warn!("recovery.launch is empty; no process launched");
         return Ok(());
     };
-    fs::metadata(fallback).with_context(|| format!("fallback executable {}", fallback.display()))?;
+    let execution = &recovery_launch.execution;
+    fs::metadata(&execution.path).with_context(|| format!("fallback executable {}", execution.path.display()))?;
+    let context = recovery_launch.resolve_context(&config.launch.context);
 
-    let attempts = config.rollback.max_attempts;
+    let attempts = config.recovery.max_attempts;
     let mut last_error = None;
     for attempt in 0..attempts {
         progress.update(format!(
-            "[rollback] launching fallback (attempt {}/{})",
+            "[recovery] launching fallback (attempt {}/{})",
             attempt + 1,
             attempts
         ));
-        let mut command = Command::new(fallback);
-        if let Some(parent) = fallback.parent() {
-            command.current_dir(parent);
-        }
+        let mut command = super::launch::build_command(execution, &context)?;
         process::configure_detached(&mut command);
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        command.stdout(Stdio::null()).stderr(Stdio::null());
         match command.spawn() {
             Ok(child) => {
                 tracing::info!("fallback process launched (pid {})", child.id());
@@ -67,7 +73,7 @@ pub(crate) fn execute(config: &Config, backup: Option<&Path>, progress: &Progres
     }
     Err(anyhow::anyhow!(
         "fallback executable {} failed after {attempts} attempts: {}",
-        fallback.display(),
+        execution.path.display(),
         last_error.map(|error| error.to_string()).unwrap_or_default()
     ))
 }
@@ -76,7 +82,9 @@ pub(crate) fn execute(config: &Config, backup: Option<&Path>, progress: &Progres
 mod tests {
     use super::*;
     use crate::common::paths::TEST_DATA_PATH;
-    use crate::config::{Backup, Config, Execution, Launch, Rollback, Runtime, Update, Wait};
+    use crate::config::{
+        Backup, Config, Execution, ExecutionMode, Launch, Recovery, RecoveryLaunch, Runtime, Update, UpdateMode, Wait,
+    };
     use crate::progress::Progress;
     use std::path::PathBuf;
 
@@ -96,10 +104,10 @@ mod tests {
             update: Update {
                 source: target.join("src"),
                 target: target.to_path_buf(),
+                mode: UpdateMode::Replace,
                 preserve: Vec::new(),
-                clean_before_copy: true,
-                backup: Backup::default(),
             },
+            backup: Backup::default(),
             launch: Launch {
                 execution: Execution {
                     mode: Default::default(),
@@ -109,7 +117,11 @@ mod tests {
                 context: Default::default(),
                 lifecycle: Default::default(),
             },
-            rollback: Rollback::default(),
+            recovery: Recovery {
+                restore: true,
+                launch: None,
+                max_attempts: 1,
+            },
         }
     }
 
@@ -146,7 +158,7 @@ mod tests {
         fs::write(target.join("temp/state.txt"), "live state").unwrap();
 
         let mut config = config(&target);
-        config.update.preserve = vec![target.join("temp")];
+        config.update.preserve = vec![PathBuf::from("temp")];
         execute(&config, Some(&backup), &Progress::new(false)).unwrap();
         assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "old");
         assert_eq!(fs::read_to_string(target.join("temp/state.txt")).unwrap(), "live state");
@@ -178,8 +190,15 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         fs::write(backup.join("app.exe"), "old").unwrap();
         let mut config = config(&target);
-        config.rollback.fallback_executable = Some(root.join("missing.exe"));
-        config.rollback.max_attempts = 2;
+        config.recovery.launch = Some(RecoveryLaunch {
+            execution: Execution {
+                mode: ExecutionMode::Direct,
+                path: root.join("missing.exe"),
+                interpreter: Vec::new(),
+            },
+            context: Default::default(),
+        });
+        config.recovery.max_attempts = 2;
 
         let error = execute(&config, Some(&backup), &Progress::new(false))
             .unwrap_err()
