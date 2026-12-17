@@ -122,8 +122,9 @@ pub(crate) fn execute(config: &Launch, progress: &Progress) -> Result<()> {
 ///
 /// `context.env` 叠加在继承环境之上，同名键覆盖；`workspace` 省略时取 `path` 父目录。
 pub(crate) fn build_command(execution: &Execution, context: &ConfigContext) -> Result<Command> {
+    let context_args = context.args.as_deref().unwrap_or_default();
     let (program, args): (PathBuf, Vec<OsString>) = match execution.mode {
-        ExecutionMode::Direct => (execution.path.clone(), context.args.iter().map(OsString::from).collect()),
+        ExecutionMode::Direct => (execution.path.clone(), context_args.iter().map(OsString::from).collect()),
         ExecutionMode::Interpreted => {
             if execution.interpreter.is_empty() {
                 bail!("interpreter is empty in interpreted mode");
@@ -131,7 +132,7 @@ pub(crate) fn build_command(execution: &Execution, context: &ConfigContext) -> R
             // 拼接顺序：[interpreter...] [path] [context.args...]
             let mut args: Vec<OsString> = execution.interpreter.iter().skip(1).map(OsString::from).collect();
             args.push(execution.path.as_os_str().to_os_string());
-            args.extend(context.args.iter().map(OsString::from));
+            args.extend(context_args.iter().map(OsString::from));
             (PathBuf::from(&execution.interpreter[0]), args)
         }
     };
@@ -145,8 +146,10 @@ pub(crate) fn build_command(execution: &Execution, context: &ConfigContext) -> R
     let mut command = Command::new(&program);
     command.args(&args);
     command.current_dir(&workspace);
-    for (key, value) in &context.env {
-        command.env(key, value);
+    if let Some(env) = &context.env {
+        for (key, value) in env {
+            command.env(key, value);
+        }
     }
     command.stdin(Stdio::null());
     Ok(command)
@@ -185,7 +188,6 @@ mod tests {
     use crate::common::paths::TEST_DATA_PATH;
     use crate::config::{Context, Execution, Lifecycle};
     use crate::progress::Progress;
-    use std::collections::BTreeMap;
 
     fn scratch(tag: &str) -> PathBuf {
         let dir = PathBuf::from(TEST_DATA_PATH).join(format!("updater-launch-{tag}-{}", std::process::id()));
@@ -209,8 +211,8 @@ mod tests {
             },
             context: Context {
                 workspace: None,
-                args,
-                env: BTreeMap::new(),
+                args: Some(args),
+                env: None,
             },
             lifecycle: Lifecycle {
                 stay_alive,

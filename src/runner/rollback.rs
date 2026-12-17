@@ -110,7 +110,8 @@ mod tests {
     use super::*;
     use crate::common::paths::TEST_DATA_PATH;
     use crate::config::{
-        Backup, Config, Execution, ExecutionMode, Launch, Recovery, RecoveryLaunch, Runtime, Update, UpdateMode, Wait,
+        Backup, Config, Context, Execution, ExecutionMode, Launch, Recovery, RecoveryLaunch, Runtime, Update, UpdateMode,
+        Wait,
     };
     use crate::progress::Progress;
     use std::path::PathBuf;
@@ -170,7 +171,7 @@ mod tests {
                 path: cmd_exe(),
                 interpreter: Vec::new(),
             },
-            context: crate::config::RecoveryContext {
+            context: Context {
                 workspace: Some(root.clone()),
                 args: Some(vec!["/c".to_owned(), "echo ok > marker.txt".to_owned()]),
                 env: None,

@@ -122,8 +122,8 @@ mod tests {
             execution,
             context: Context {
                 workspace: None,
-                args,
-                env: Default::default(),
+                args: Some(args),
+                env: None,
             },
             lifecycle: Lifecycle {
                 stay_alive,
