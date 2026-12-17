@@ -1,14 +1,16 @@
 //! recovery 阶段：还原备份并启动回滚进程
 
-use crate::config::Config;
+use crate::config::{Config, RecoveryLaunch};
 use crate::process;
 use crate::progress::Progress;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use std::fs;
 use std::path::Path;
 use std::process::Stdio;
 
-/// 还原备份并按 `recovery.launch` 启动旧进程（始终分离，重试 `max_attempts` 次）
+/// 执行恢复：按 `recovery.restore` 还原备份，再按 `recovery.launch` 启动回滚进程
+///
+/// 还原与启动彼此独立：即使还原失败也会尝试启动回滚进程；两者都尝试完后汇总错误。
 pub(crate) fn execute(config: &Config, backup: Option<&Path>, progress: &Progress) -> Result<()> {
     tracing::info!(
         "recovery stage started: restore={} launch={:?} max_attempts={}",
@@ -21,30 +23,55 @@ pub(crate) fn execute(config: &Config, backup: Option<&Path>, progress: &Progres
         config.recovery.max_attempts
     );
 
-    // 1. 还原：备份为完整复制，恢复亦为完整复制，preserve 目录保持现状
-    if config.recovery.restore {
-        let backup = match backup {
-            Some(backup) => backup,
-            None => bail!("backup location is empty; nothing to restore"),
-        };
-        fs::metadata(backup).with_context(|| format!("backup location {}", backup.display()))?;
-        let preserve = config.update.preserve_paths();
-        progress.update(format!(
-            "[recovery] restoring {} -> {}",
-            backup.display(),
-            config.update.target.display()
-        ));
-        super::update::copy_dir_skipping_dst(backup, &config.update.target, &preserve)
-            .with_context(|| format!("restore {} -> {}", backup.display(), config.update.target.display()))?;
-        tracing::info!("restored {} -> {}", backup.display(), config.update.target.display());
-        progress.update("[recovery] backup restored");
+    let mut errors: Vec<anyhow::Error> = Vec::new();
+
+    if config.recovery.restore
+        && let Err(error) = restore(config, backup, progress)
+    {
+        tracing::error!("restore failed: {error:#}");
+        errors.push(error);
     }
 
-    // 2. 启动旧进程（recovery.launch 为空时仅还原，不启动任何进程）
-    let Some(recovery_launch) = &config.recovery.launch else {
-        tracing::warn!("recovery.launch is empty; no process launched");
-        return Ok(());
+    match &config.recovery.launch {
+        Some(recovery_launch) => {
+            if let Err(error) = relaunch(config, recovery_launch, progress) {
+                tracing::error!("fallback launch failed: {error:#}");
+                errors.push(error);
+            }
+        }
+        None => tracing::warn!("recovery.launch is empty; no process launched"),
+    }
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        let messages: Vec<String> = errors.iter().map(|error| format!("{error:#}")).collect();
+        bail!("{}", messages.join("; "))
+    }
+}
+
+/// 还原备份；`preserve` 目录保持现状
+fn restore(config: &Config, backup: Option<&Path>, progress: &Progress) -> Result<()> {
+    let backup = match backup {
+        Some(backup) => backup,
+        None => bail!("backup location is empty; nothing to restore"),
     };
+    fs::metadata(backup).with_context(|| format!("backup location {}", backup.display()))?;
+    let preserve = config.update.preserve_paths();
+    progress.update(format!(
+        "[recovery] restoring {} -> {}",
+        backup.display(),
+        config.update.target.display()
+    ));
+    super::update::copy_dir_skipping_dst(backup, &config.update.target, &preserve)
+        .with_context(|| format!("restore {} -> {}", backup.display(), config.update.target.display()))?;
+    tracing::info!("restored {} -> {}", backup.display(), config.update.target.display());
+    progress.update("[recovery] backup restored");
+    Ok(())
+}
+
+/// 按恢复启动配置拉起旧进程（始终分离，重试 `max_attempts` 次）
+fn relaunch(config: &Config, recovery_launch: &RecoveryLaunch, progress: &Progress) -> Result<()> {
     let execution = &recovery_launch.execution;
     fs::metadata(&execution.path).with_context(|| format!("fallback executable {}", execution.path.display()))?;
     let context = recovery_launch.resolve_context(&config.launch.context);
@@ -71,7 +98,7 @@ pub(crate) fn execute(config: &Config, backup: Option<&Path>, progress: &Progres
             }
         }
     }
-    Err(anyhow::anyhow!(
+    Err(anyhow!(
         "fallback executable {} failed after {attempts} attempts: {}",
         execution.path.display(),
         last_error.map(|error| error.to_string()).unwrap_or_default()
@@ -123,6 +150,42 @@ mod tests {
                 max_attempts: 1,
             },
         }
+    }
+
+    fn cmd_exe() -> PathBuf {
+        std::env::var_os("ComSpec")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"))
+    }
+
+    /// 还原失败时仍尝试启动回滚进程，并返回汇总错误
+    #[test]
+    fn launch_is_attempted_when_restore_fails() {
+        let root = scratch("best-effort");
+        let marker = root.join("marker.txt");
+        let mut config = config(&root.join("app"));
+        config.recovery.launch = Some(RecoveryLaunch {
+            execution: Execution {
+                mode: ExecutionMode::Direct,
+                path: cmd_exe(),
+                interpreter: Vec::new(),
+            },
+            context: crate::config::RecoveryContext {
+                workspace: Some(root.clone()),
+                args: Some(vec!["/c".to_owned(), "echo ok > marker.txt".to_owned()]),
+                env: None,
+            },
+        });
+
+        let error = execute(&config, None, &Progress::new(false)).unwrap_err().to_string();
+        assert!(error.contains("backup location is empty"), "{error}");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !marker.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(marker.exists(), "还原失败时仍应尝试启动 fallback");
+        let _ = fs::remove_dir_all(root);
     }
 
     /// 备份完整还原到 target；fallback 为空时只还原不启动
