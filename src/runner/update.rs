@@ -247,7 +247,12 @@ fn copy_file(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn clean_target(target: &Path, preserve: &[PathBuf], self_path: Option<&Path>, log_file: Option<&Path>) -> Result<()> {
+pub(super) fn clean_target(
+    target: &Path,
+    preserve: &[PathBuf],
+    self_path: Option<&Path>,
+    log_file: Option<&Path>,
+) -> Result<()> {
     let self_norm = self_path.map(normalize);
     let log_norm = log_file.map(normalize);
     remove_tree(target, preserve, self_norm.as_deref(), log_norm.as_deref())

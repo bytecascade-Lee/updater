@@ -5,7 +5,7 @@ use crate::process;
 use crate::progress::Progress;
 use anyhow::{Context, Result, anyhow, bail};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 /// 执行恢复：按 `recovery.restore` 还原备份，再按 `recovery.launch` 启动回滚进程
@@ -50,7 +50,7 @@ pub(crate) fn execute(config: &Config, backup: Option<&Path>, progress: &Progres
     }
 }
 
-/// 还原备份；`preserve` 目录保持现状
+/// 还原备份：先清理 target 中未保留的内容再拷贝，避免失败更新残留新文件
 fn restore(config: &Config, backup: Option<&Path>, progress: &Progress) -> Result<()> {
     let backup = match backup {
         Some(backup) => backup,
@@ -58,6 +58,19 @@ fn restore(config: &Config, backup: Option<&Path>, progress: &Progress) -> Resul
     };
     fs::metadata(backup).with_context(|| format!("backup location {}", backup.display()))?;
     let preserve = config.update.preserve_paths();
+    let self_path = std::env::current_exe().ok();
+    let log_file = crate::logger::file_path()
+        .map(PathBuf::from)
+        .or_else(|| config.runtime.log.file.clone());
+
+    progress.update(format!(
+        "[recovery] cleaning {} before restore",
+        config.update.target.display()
+    ));
+    tracing::info!("cleaning target before restore: {}", config.update.target.display());
+    super::update::clean_target(&config.update.target, &preserve, self_path.as_deref(), log_file.as_deref())
+        .with_context(|| format!("clean before restore {}", config.update.target.display()))?;
+
     progress.update(format!(
         "[recovery] restoring {} -> {}",
         backup.display(),
@@ -85,7 +98,7 @@ fn relaunch(config: &Config, recovery_launch: &RecoveryLaunch, progress: &Progre
             attempts
         ));
         let mut command = super::launch::build_command(execution, &context)?;
-        process::configure_detached(&mut command);
+        process::suppress_console_window(&mut command);
         command.stdout(Stdio::null()).stderr(Stdio::null());
         match command.spawn() {
             Ok(child) => {
@@ -200,11 +213,13 @@ mod tests {
         fs::write(backup.join("app.exe"), "old").unwrap();
         fs::write(backup.join("nested/data.txt"), "old data").unwrap();
         fs::write(target.join("app.exe"), "new").unwrap();
+        fs::write(target.join("stale.txt"), "leftover").unwrap();
 
         let config = config(&target);
         execute(&config, Some(&backup), &Progress::new(false)).unwrap();
         assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "old");
         assert_eq!(fs::read_to_string(target.join("nested/data.txt")).unwrap(), "old data");
+        assert!(!target.join("stale.txt").exists(), "还原前清理应移除本次更新残留的新文件");
         let _ = fs::remove_dir_all(root);
     }
 
@@ -220,12 +235,17 @@ mod tests {
         fs::write(backup.join("temp/state.txt"), "backup state").unwrap();
         fs::write(target.join("app.exe"), "new").unwrap();
         fs::write(target.join("temp/state.txt"), "live state").unwrap();
+        fs::write(target.join("stale.txt"), "leftover").unwrap();
+        fs::write(target.join("live.log"), "live log").unwrap();
 
         let mut config = config(&target);
         config.update.preserve = vec![PathBuf::from("temp")];
+        config.runtime.log.file = Some(target.join("live.log"));
         execute(&config, Some(&backup), &Progress::new(false)).unwrap();
         assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "old");
         assert_eq!(fs::read_to_string(target.join("temp/state.txt")).unwrap(), "live state");
+        assert_eq!(fs::read_to_string(target.join("live.log")).unwrap(), "live log");
+        assert!(!target.join("stale.txt").exists());
         let _ = fs::remove_dir_all(root);
     }
 
