@@ -7,4 +7,4 @@ mod windows;
 compile_error!("updater 仅支持 Windows");
 
 #[cfg(target_os = "windows")]
-pub use windows::{configure_detached, exists, kill};
+pub use windows::{exists, kill, suppress_console_window};
