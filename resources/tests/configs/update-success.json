@@ -1,0 +1,41 @@
+{
+  "version": 4,
+  "runtime": {
+    "headless": true,
+    "log": {
+      "file": "{{ROOT}}/logs/updater.log",
+      "level": {
+        "console": "off",
+        "file": "debug"
+      }
+    }
+  },
+  "update": {
+    "source": "{{ROOT}}/app/data/temp/update/staging/portable-source-0.9.0",
+    "target": "{{ROOT}}/app",
+    "mode": "replace",
+    "preserve": ["data"]
+  },
+  "backup": {
+    "enabled": true,
+    "location": "{{ROOT}}/app/data/temp/update/backup/portable-backup-0.8.6-to-0.9.0",
+    "cleanup_on_success": false
+  },
+  "launch": {
+    "execution": {
+      "mode": "interpreted",
+      "path": "{{ROOT}}/app/app.cmd",
+      "interpreter": ["{{CMD}}", "/c"]
+    },
+    "context": {
+      "workspace": "{{ROOT}}/app",
+      "args": ["from-new-version"]
+    },
+    "lifecycle": {
+      "stay_alive": -1,
+      "capture": {
+        "enabled": false
+      }
+    }
+  }
+}
