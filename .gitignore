@@ -37,3 +37,5 @@ desktop.ini
 
 ### Generated files ###
 /resources/gen/
+/docs/changes/
+/docs/diff/
