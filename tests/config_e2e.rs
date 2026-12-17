@@ -89,6 +89,10 @@ fn launch_failure_restores_backup_and_relaunches_with_recovery_context() {
         old_script,
         "恢复应还原旧版 app.cmd"
     );
+    assert!(
+        !root.path("app/new-only.txt").exists(),
+        "还原前清理应移除失败更新复制的新文件"
+    );
     let marker = root.wait_for_non_empty(&root.path("app/recovery-marker.txt"), WAIT);
     assert_eq!(marker.trim(), "recovered:recovery");
     assert_eq!(fs::read_to_string(root.path("app/data/settings.json")).unwrap(), "keep");
