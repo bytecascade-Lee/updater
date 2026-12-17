@@ -7,7 +7,7 @@
 //! 只要 launch 仍可能失败触发恢复，备份就必须保留。
 
 mod launch;
-mod rollback;
+mod recovery;
 mod update;
 mod wait;
 
@@ -20,7 +20,7 @@ pub const EXIT_OK: u8 = 0;
 pub const EXIT_WAIT_FAILED: u8 = 2;
 pub const EXIT_UPDATE_FAILED: u8 = 3;
 pub const EXIT_LAUNCH_FAILED: u8 = 4;
-pub const EXIT_ROLLBACK_FAILED: u8 = 5;
+pub const EXIT_RECOVERY_FAILED: u8 = 5;
 
 /// 按序执行更新流程并返回进程退出码
 ///
@@ -48,9 +48,9 @@ fn run_inner(config: &Config, progress: &Progress) -> u8 {
             tracing::error!("update stage failed: {:#}", failure.error);
             if recovery_enabled(config) {
                 tracing::warn!("update failed; attempting recovery");
-                if let Err(error) = rollback::execute(config, failure.backup.as_deref(), progress) {
+                if let Err(error) = recovery::execute(config, failure.backup.as_deref(), progress) {
                     tracing::error!("recovery stage failed: {error:#}");
-                    return EXIT_ROLLBACK_FAILED;
+                    return EXIT_RECOVERY_FAILED;
                 }
                 tracing::warn!("recovery completed after update failure");
             }
@@ -62,9 +62,9 @@ fn run_inner(config: &Config, progress: &Progress) -> u8 {
         tracing::error!("launch stage failed: {error:#}");
         if recovery_enabled(config) {
             tracing::warn!("launch failed; attempting recovery");
-            if let Err(error) = rollback::execute(config, backup.as_deref(), progress) {
+            if let Err(error) = recovery::execute(config, backup.as_deref(), progress) {
                 tracing::error!("recovery stage failed: {error:#}");
-                return EXIT_ROLLBACK_FAILED;
+                return EXIT_RECOVERY_FAILED;
             }
             tracing::warn!("recovery completed; new process was not started");
             return EXIT_LAUNCH_FAILED;
@@ -228,9 +228,9 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    /// launch 失败且未启用回滚返回 4，备份保留
+    /// launch 失败且未启用恢复返回 4，备份保留
     #[test]
-    fn launch_failure_without_rollback_returns_4() {
+    fn launch_failure_without_recovery_returns_4() {
         let root = scratch("launchfail");
         let mut config = base_config(&root);
         config.launch = launch(cmd_execution(), vec!["/c".into(), "exit 1".into()], -1);
@@ -241,10 +241,10 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    /// launch 失败且启用回滚：还原备份后返回 4
+    /// launch 失败且启用恢复：还原备份后返回 4
     #[test]
-    fn launch_failure_with_rollback_returns_4() {
-        let root = scratch("rollbackok");
+    fn launch_failure_with_recovery_returns_4() {
+        let root = scratch("recoveryok");
         let mut config = base_config(&root);
         config.launch = launch(cmd_execution(), vec!["/c".into(), "exit 1".into()], -1);
         config.recovery = Recovery {
@@ -261,8 +261,8 @@ mod tests {
 
     /// 恢复阶段自身失败返回 5
     #[test]
-    fn rollback_failure_returns_5() {
-        let root = scratch("rollbackfail");
+    fn recovery_failure_returns_5() {
+        let root = scratch("recoveryfail");
         let mut config = base_config(&root);
         config.launch = launch(cmd_execution(), vec!["/c".into(), "exit 1".into()], -1);
         config.recovery = Recovery {
@@ -278,7 +278,7 @@ mod tests {
             max_attempts: 1,
         };
 
-        assert_eq!(run(&config, &Progress::new(false)), EXIT_ROLLBACK_FAILED);
+        assert_eq!(run(&config, &Progress::new(false)), EXIT_RECOVERY_FAILED);
         let _ = fs::remove_dir_all(root);
     }
 }
