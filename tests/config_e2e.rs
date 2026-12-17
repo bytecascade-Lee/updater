@@ -10,6 +10,17 @@ const WAIT: Duration = Duration::from_secs(5);
 const SOURCE: &str = "app/data/temp/update/staging/portable-source-0.9.0";
 const BACKUP: &str = "app/data/temp/update/backup/portable-backup-0.8.6-to-0.9.0";
 
+/// 示例配置与 JSON Schema 必须是合法 JSON，且示例能通过真实配置加载与校验
+#[test]
+fn example_config_and_schema_are_valid() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let schema = fs::read_to_string(root.join("resources/config.schema.json")).expect("读取 JSON Schema 失败");
+    serde_json::from_str::<serde_json::Value>(&schema).expect("JSON Schema 必须是合法 JSON");
+
+    let config = updater::config::load(&root.join("examples/config.json")).expect("示例配置应通过加载与校验");
+    assert_eq!(config.version, 4);
+}
+
 fn old_recovery_script() -> &'static str {
     "@echo off\r\necho %1:%E2E_TOKEN% > recovery-marker.txt\r\nexit /b 0\r\n"
 }
