@@ -13,3 +13,9 @@ use super::Caps;
 pub(super) fn detect() -> Caps {
     windows::detect()
 }
+
+/// 新建控制台窗口
+#[cfg(target_os = "windows")]
+pub(super) fn allocate() -> Caps {
+    windows::allocate()
+}
