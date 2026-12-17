@@ -5,8 +5,8 @@ use std::os::windows::process::CommandExt;
 use std::process::Command;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, GetLastError};
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, DETACHED_PROCESS, GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_TERMINATE, TerminateProcess,
+    CREATE_NO_WINDOW, GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    TerminateProcess,
 };
 
 /// 进程仍在运行时的退出码（`GetExitCodeProcess` 返回 0x103）
@@ -51,9 +51,13 @@ pub fn kill(pid: u32) -> io::Result<()> {
     }
 }
 
-/// 设为分离启动：不继承调用方控制台，也不创建新窗口
-pub fn configure_detached(command: &mut Command) {
-    command.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
+/// 禁止为子进程分配新的控制台窗口（对 GUI 程序无影响）
+///
+/// 不能与 `DETACHED_PROCESS` 同用：两者并用时 `CREATE_NO_WINDOW` 会被系统忽略，
+/// 控制台子进程仍会弹出一个新窗口。单独 `CREATE_NO_WINDOW` 即可让控制台子进程
+/// 不继承父控制台且不创建窗口。
+pub fn suppress_console_window(command: &mut Command) {
+    command.creation_flags(CREATE_NO_WINDOW);
 }
 
 #[cfg(test)]

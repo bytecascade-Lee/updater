@@ -2,4 +2,4 @@
 
 mod platform;
 
-pub use platform::{configure_detached, exists, kill};
+pub use platform::{exists, kill, suppress_console_window};

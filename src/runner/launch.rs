@@ -29,6 +29,8 @@ pub(crate) fn execute(config: &Launch, progress: &Progress) -> Result<()> {
     fs::metadata(&execution.path).with_context(|| format!("launch path {}", execution.path.display()))?;
 
     let mut command = build_command(execution, &config.context)?;
+    // 子进程不得因父进程无控制台而被系统分配新的控制台窗口
+    process::suppress_console_window(&mut command);
 
     let stay_alive = config.lifecycle.stay_alive;
     let capture_enabled = stay_alive != 0 && config.lifecycle.capture.enabled;
@@ -51,8 +53,7 @@ pub(crate) fn execute(config: &Launch, progress: &Progress) -> Result<()> {
     };
 
     if stay_alive == 0 {
-        // 分离模式：不继承控制台，启动后立即返回，不等待
-        process::configure_detached(&mut command);
+        // 分离模式：启动后立即返回，不等待
         let child = command.spawn().context("start detached process")?;
         tracing::info!("launched detached process (pid {}); updater exits", child.id());
         progress.update(format!("[launch] process {} launched (detached)", child.id()));

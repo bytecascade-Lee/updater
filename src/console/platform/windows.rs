@@ -31,6 +31,21 @@ pub(super) fn detect() -> Caps {
     apply(stdio, plan(stdio))
 }
 
+/// 新建一个控制台窗口并绑定标准输出；失败时保持静默。
+pub(super) fn allocate() -> Caps {
+    use windows_sys::Win32::System::Console::AllocConsole;
+
+    // SAFETY: 仅在尚无控制台时调用，不涉及其他进程
+    if unsafe { AllocConsole() } == 0 {
+        return Caps::SILENT;
+    }
+    enable_vt_stdout();
+    Caps {
+        output: true,
+        ansi: true,
+    }
+}
+
 /// 判定顺序：已持有控制台优先，重定向不可被附着覆盖，其余一律尝试附着父控制台。
 fn plan(stdio: Stdio) -> Action {
     match stdio {
