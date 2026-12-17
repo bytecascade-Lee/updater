@@ -34,12 +34,46 @@ impl Config {
                 self.update.target.display()
             )));
         }
-        if is_inside(&self.update.source, &self.update.target) || is_inside(&self.update.target, &self.update.source) {
+        if is_inside(&self.update.source, &self.update.target) && is_inside(&self.update.target, &self.update.source) {
             return Err(Error::Invalid(format!(
-                "update.source（{}）与 update.target（{}）不能相同或互为父子目录：清理会删除源，拷贝会递归",
+                "update.source（{}）与 update.target（{}）不能相同",
                 self.update.source.display(),
                 self.update.target.display()
             )));
+        }
+        if is_inside(&self.update.target, &self.update.source) {
+            return Err(Error::Invalid(format!(
+                "update.target（{}）不能位于 update.source（{}）内部：拷贝会递归覆盖自身",
+                self.update.target.display(),
+                self.update.source.display()
+            )));
+        }
+        if is_inside(&self.update.source, &self.update.target) {
+            if !path_in_set(&self.update.source, &self.update.preserve) {
+                return Err(Error::Invalid(format!(
+                    "update.source（{}）位于 update.target（{}）内部，但未落在任何 update.preserve 条目之下：清理会删除源",
+                    self.update.source.display(),
+                    self.update.target.display()
+                )));
+            }
+            if self.update.backup.enabled {
+                if !path_in_set(&self.update.source, &self.update.backup.exclude) {
+                    return Err(Error::Invalid(format!(
+                        "update.source（{}）位于 update.target（{}）内部，但未落在任何 update.backup.exclude 条目之下：备份会包含源，回滚还原时会把源拷回自身",
+                        self.update.source.display(),
+                        self.update.target.display()
+                    )));
+                }
+                if let Some(location) = &self.update.backup.location
+                    && (is_inside(location, &self.update.source) || is_inside(&self.update.source, location))
+                {
+                    return Err(Error::Invalid(format!(
+                        "update.backup.location（{}）与 update.source（{}）不能相同或互为父子目录",
+                        location.display(),
+                        self.update.source.display()
+                    )));
+                }
+            }
         }
 
         if let Some(location) = &self.update.backup.location {
