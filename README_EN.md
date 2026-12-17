@@ -211,22 +211,31 @@ Recovery always launches detached and does not inherit `lifecycle.stay_alive` / 
 
 ## Building and Releasing
 
-Requires the Rust toolchain, uv, and Node.js / pnpm (used to install the signing CLI for release artifacts).
+Requires the Rust toolchain, uv, just, PowerShell (`justfile` uses `pwsh`), and Node.js / pnpm (used to install the signing CLI for release artifacts).
+
+Common commands are provided by the root `justfile`; run `just --list` to see every recipe:
 
 ```bash
-# Prepare the local development environment
-uv run ./scripts/setup.py
+just setup                                       # prepare the local development environment
+just doctor                                      # check the environment without modifying it
 
-# Check / test / format
-uv run ./scripts/check.py -t x86_64-pc-windows-msvc
-uv run ./scripts/test.py -t x86_64-pc-windows-msvc
-uv run ./scripts/format.py
+just check x86_64-pc-windows-msvc                # Rust format / lint and script checks
+just test x86_64-pc-windows-msvc                 # refresh generated files and run tests
+just format                                      # format script code
 
-# Local build: artifacts go to release/Local/<full-version>/
-uv run ./scripts/build.py -v 0.4.0 -t x86_64-pc-windows-msvc -m local
+just build 0.4.0 x86_64-pc-windows-msvc          # local build; artifacts go to release/Local/<full-version>/
+just release 0.4.0                               # write local release manifests
 
-# Release: CI mode generates latest-github.json / latest-cnb.json and publishes
-uv run ./scripts/release.py -v 0.4.0 -m ci
+just gen-code                                    # generate build-time code (build_info, etc.)
+```
+
+Script tools:
+
+```bash
+just msg [options]         # generate the commit changelog under docs/changes/
+just diff [options]        # export git change snapshots under docs/diff/
+just logs [options]        # download GitHub Actions workflow logs to release/CI-CD/logs
+just bump patch            # create a release tag, e.g. just bump patch / just bump prerelease --serial
 ```
 
 Release artifacts are archives named `updater-<version>-<os>-<arch>.zip` containing `updater.exe`, `README.md`, and `LICENSE` at the root, together with matching `.sig` and `.sha256` files and `latest-*.json` manifests. Manifests include the verification public key `pubkey` at the top level.

@@ -211,22 +211,31 @@ updater <命令> [--json]
 
 ## 构建与发布
 
-需要 Rust 工具链、uv 以及 Node.js / pnpm（用于安装发布签名所使用的 CLI 工具）。
+需要 Rust 工具链、uv、just、PowerShell（`justfile` 使用 `pwsh`）以及 Node.js / pnpm（用于安装发布签名所使用的 CLI 工具）。
+
+常用命令通过仓库根目录的 `justfile` 提供，`just --list` 可查看全部配方：
 
 ```bash
-# 准备本地开发环境
-uv run ./scripts/setup.py
+just setup                                       # 准备本地开发环境
+just doctor                                      # 只进行体检，不修改环境
 
-# 检查 / 测试 / 格式化
-uv run ./scripts/check.py -t x86_64-pc-windows-msvc
-uv run ./scripts/test.py -t x86_64-pc-windows-msvc
-uv run ./scripts/format.py
+just check x86_64-pc-windows-msvc                # Rust 格式 / lint 与脚本检查
+just test x86_64-pc-windows-msvc                 # 刷新生成物并运行测试
+just format                                      # 格式化脚本代码
 
-# 本地构建：产物位于 release/Local/<完整版本>/
-uv run ./scripts/build.py -v 0.4.0 -t x86_64-pc-windows-msvc -m local
+just build 0.4.0 x86_64-pc-windows-msvc          # 本地构建，产物位于 release/Local/<完整版本>/
+just release 0.4.0                               # 本地汇总发布清单
 
-# 发布：CI 模式生成 latest-github.json / latest-cnb.json 并发布
-uv run ./scripts/release.py -v 0.4.0 -m ci
+just code                                        # 生成构建期代码（build_info 等）
+```
+
+脚本工具：
+
+```bash
+just msg [选项]            # 生成提交日志到 docs/changes/
+just diff [选项]           # 导出 git 变更快照到 docs/diff/
+just logs [选项]           # 下载 GitHub Actions 工作流日志到 release/CI-CD/logs
+just bump patch            # 按档位打发布 tag，例如 just bump patch / just bump prerelease --serial
 ```
 
 发布产物为压缩包 `updater-<version>-<os>-<arch>.zip`，包内平铺 `updater.exe`、`README.md` 与 `LICENSE`，同时生成对应的 `.sig`、`.sha256` 文件以及 `latest-*.json` 更新清单；清单顶层包含验签公钥 `pubkey`。
