@@ -375,17 +375,14 @@ mod tests {
     #[test]
     fn dangerous_path_layouts_are_rejected() {
         expect_err(load_update(r#"{ "source": "C:/src", "target": "C:/" }"#), "不能是卷根目录");
-        expect_err(
-            load_update(r#"{ "source": "C:/app", "target": "C:/app" }"#),
-            "不能相同或互为父子目录",
-        );
+        expect_err(load_update(r#"{ "source": "C:/app", "target": "C:/app" }"#), "不能相同");
         expect_err(
             load_update(r#"{ "source": "C:/app/dist", "target": "C:/app" }"#),
-            "不能相同或互为父子目录",
+            "未落在任何 update.preserve 条目之下",
         );
         expect_err(
             load_update(r#"{ "source": "C:/app", "target": "C:/app/dist" }"#),
-            "不能相同或互为父子目录",
+            "不能位于 update.source",
         );
         expect_err(
             load_update(
@@ -396,6 +393,41 @@ mod tests {
         expect_err(
             load_update(r#"{ "source": "C:/src", "target": "C:/app", "backup": { "enabled": true, "location": "C:/" } }"#),
             "不能是 update.target",
+        );
+    }
+
+    /// 便携布局：source 位于 target 的 preserve 目录内，备份排除该目录后放行
+    #[test]
+    fn nested_source_inside_preserved_target_is_allowed() {
+        let ok = r#"{
+"source": "C:/app/data/temp/update/staging/portable-source-0.9.0",
+"target": "C:/app",
+"preserve": ["C:/app/data"],
+"backup": { "enabled": true, "location": "C:/app/data/temp/update/backup/bak", "exclude": ["C:/app/data"] }
+}"#;
+        let cfg = load_update(ok).unwrap();
+        assert_eq!(
+            cfg.update.source,
+            PathBuf::from("C:/app/data/temp/update/staging/portable-source-0.9.0")
+        );
+
+        // 备份禁用时不要求 source 落在 exclude 中
+        load_update(r#"{ "source": "C:/app/data/staging/src", "target": "C:/app", "preserve": ["C:/app/data"] }"#).unwrap();
+
+        // 备份启用但未排除 source：拒绝
+        expect_err(
+            load_update(
+                r#"{ "source": "C:/app/data/staging/src", "target": "C:/app", "preserve": ["C:/app/data"], "backup": { "enabled": true, "location": "C:/bak", "exclude": [] } }"#,
+            ),
+            "未落在任何 update.backup.exclude 条目之下",
+        );
+
+        // 备份落点与 source 重叠：拒绝
+        expect_err(
+            load_update(
+                r#"{ "source": "C:/app/data/staging/src", "target": "C:/app", "preserve": ["C:/app/data"], "backup": { "enabled": true, "location": "C:/app/data/staging", "exclude": ["C:/app/data"] } }"#,
+            ),
+            "update.backup.location",
         );
     }
 
