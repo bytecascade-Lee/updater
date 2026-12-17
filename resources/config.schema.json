@@ -1,0 +1,342 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/bytecascade-Lee/updater/develop/resources/config.schema.json",
+  "title": "Updater configuration",
+  "description": "便携应用自动更新器的配置文件结构（version 4）。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "update", "launch"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema 关联路径，供编辑器补全与校验使用。"
+    },
+    "version": {
+      "const": 4,
+      "description": "配置结构版本，当前只接受 4。"
+    },
+    "runtime": {
+      "$ref": "#/$defs/runtime"
+    },
+    "wait": {
+      "$ref": "#/$defs/wait"
+    },
+    "update": {
+      "$ref": "#/$defs/update"
+    },
+    "backup": {
+      "$ref": "#/$defs/backup"
+    },
+    "launch": {
+      "$ref": "#/$defs/launch"
+    },
+    "recovery": {
+      "$ref": "#/$defs/recovery"
+    }
+  },
+  "$defs": {
+    "absolutePath": {
+      "type": "string",
+      "minLength": 1,
+      "description": "绝对路径（Windows 盘符路径或 UNC 路径）。"
+    },
+    "optionalPath": {
+      "type": ["string", "null"],
+      "description": "绝对路径；省略、null 或空串均表示未设置。"
+    },
+    "logLevel": {
+      "type": "string",
+      "pattern": "^(|[Tt][Rr][Aa][Cc][Ee]|[Dd][Ee][Bb][Uu][Gg]|[Ii][Nn][Ff][Oo]|[Ww][Aa][Rr][Nn]([Ii][Nn][Gg])?|[Ee][Rr][Rr][Oo][Rr]|[Oo][Ff][Ff]|[0-5])$",
+      "description": "日志级别：trace、debug、info、warn、error、off；也接受 warning、数字 0-5，大小写不敏感。空串按 info 处理。"
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "更新器进程自身的界面与日志行为。",
+      "properties": {
+        "headless": {
+          "type": "boolean",
+          "default": false,
+          "description": "为 true 时不显示进度行、关闭控制台日志，且无控制台时不新建窗口。"
+        },
+        "log": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "更新器自身日志设置。",
+          "properties": {
+            "file": {
+              "$ref": "#/$defs/optionalPath",
+              "description": "日志文件路径或目录；省略、null 或空串表示不写文件。若指向目录或使用尾部分隔符，会生成带 UTC 时间戳的日志文件名。"
+            },
+            "level": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "控制台与文件日志各自的最低级别。",
+              "properties": {
+                "console": {
+                  "$ref": "#/$defs/logLevel",
+                  "default": "info"
+                },
+                "file": {
+                  "$ref": "#/$defs/logLevel",
+                  "default": "info"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "wait": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "等待旧进程退出的策略；pids 为空数组时跳过等待阶段。",
+      "properties": {
+        "pids": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "需要等待退出的旧进程 PID 列表。"
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 5000,
+          "description": "等待超时（毫秒）。"
+        },
+        "force_kill": {
+          "type": "boolean",
+          "default": false,
+          "description": "超时后是否强制结束仍在运行的进程；为 false 时直接判定 wait 阶段失败。"
+        },
+        "interval": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 250,
+          "description": "轮询间隔（毫秒）；0 回退到默认值 250。"
+        }
+      }
+    },
+    "update": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "target"],
+      "description": "文件替换核心配置。",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/absolutePath",
+          "description": "新版本目录（必须存在且为目录）。允许位于 target 内部，但必须落在 preserve 条目之下。"
+        },
+        "target": {
+          "$ref": "#/$defs/absolutePath",
+          "description": "待更新的应用目录，不能是卷根目录。"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["replace", "overlay"],
+          "default": "replace",
+          "description": "replace：先清理未保留内容再复制；overlay：不清理，直接覆盖合并。"
+        },
+        "preserve": {
+          "type": "array",
+          "default": [],
+          "description": "相对 target 的保留路径。清理、备份与还原不会触碰这些路径；复制阶段不覆盖已存在的保留文件。",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?![A-Za-z]:)(?![\\\\/])(?!\\.{1,2}(?:[/\\\\]|$))(?!.*[/\\\\]\\.{1,2}(?:[/\\\\]|$)).+$"
+          }
+        }
+      }
+    },
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "更新前对 target 的备份设置。",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "是否在更新前备份 target。"
+        },
+        "location": {
+          "$ref": "#/$defs/optionalPath",
+          "description": "备份目录；未设置时生成在 target 父目录下，名形如 <target 名>.bak-<UTC 时间戳>。若位于 target 内部，必须落在 preserve 条目之下，且不能与 source 重叠。"
+        },
+        "cleanup_on_success": {
+          "type": "boolean",
+          "default": false,
+          "description": "启动成功后是否删除本次备份；失败路径下备份会保留。"
+        }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "description": "可执行文件与执行方式。",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["direct", "interpreted"],
+          "default": "direct",
+          "description": "direct：直接运行 path；interpreted：通过 interpreter 运行 path。"
+        },
+        "path": {
+          "$ref": "#/$defs/absolutePath",
+          "description": "可执行文件或被解释运行的脚本路径。"
+        },
+        "interpreter": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "解释器命令及其前置参数；mode 为 interpreted 时不能为空。"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "interpreted"
+              }
+            },
+            "required": ["mode"]
+          },
+          "then": {
+            "properties": {
+              "interpreter": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "子进程工作目录、参数与环境变量。字段省略或为 null 表示未设置；在 recovery.launch.context 中表示继承顶层 launch.context。",
+      "properties": {
+        "workspace": {
+          "$ref": "#/$defs/optionalPath",
+          "description": "子进程工作目录；未设置时取 execution.path 的父目录。"
+        },
+        "args": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "string"
+          },
+          "description": "附加参数列表；空数组表示显式无参数。"
+        },
+        "env": {
+          "type": ["object", "null"],
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "叠加在继承环境之上的环境变量；同名键覆盖。空对象表示显式不附加。"
+        }
+      }
+    },
+    "capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "子进程输出捕获设置；仅当 lifecycle.stay_alive 非 0 时生效。",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "format": {
+          "type": "string",
+          "enum": ["log", "raw"],
+          "default": "log",
+          "description": "log：带时间戳与级别的日志行；raw：原样透传。"
+        },
+        "to_file": {
+          "type": "boolean",
+          "default": true,
+          "description": "是否同时写入日志文件。"
+        }
+      }
+    },
+    "launch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["execution"],
+      "description": "新进程启动配置。",
+      "properties": {
+        "execution": {
+          "$ref": "#/$defs/execution"
+        },
+        "context": {
+          "$ref": "#/$defs/context"
+        },
+        "lifecycle": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "更新器驻留行为。",
+          "properties": {
+            "stay_alive": {
+              "type": "integer",
+              "default": 0,
+              "description": "0：启动后分离并立即返回；-1：无限等待子进程退出，退出码非 0 视为失败；>0：最多守护指定毫秒数，期间提前非 0 退出视为失败，超时后更新器退出且子进程继续运行。"
+            },
+            "capture": {
+              "$ref": "#/$defs/capture"
+            }
+          }
+        }
+      }
+    },
+    "recovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "update 或 launch 失败后的恢复策略；wait 失败不触发恢复。",
+      "properties": {
+        "restore": {
+          "type": "boolean",
+          "default": false,
+          "description": "失败时清理 target 并还原备份；为 true 时要求 backup.enabled 为 true。"
+        },
+        "launch": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/recoveryLaunch"
+            }
+          ],
+          "default": null,
+          "description": "失败时重新启动的应用；省略或 null 表示不重新启动。"
+        },
+        "max_attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "重新启动应用的最大尝试次数。"
+        }
+      }
+    },
+    "recoveryLaunch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["execution"],
+      "description": "恢复时启动的应用。execution 必须完整给出；context 各字段省略或为 null 时继承顶层 launch.context。",
+      "properties": {
+        "execution": {
+          "$ref": "#/$defs/execution"
+        },
+        "context": {
+          "$ref": "#/$defs/context"
+        }
+      }
+    }
+  }
+}
