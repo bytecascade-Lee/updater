@@ -1,4 +1,4 @@
-//! recovery 阶段：还原备份并启动回滚进程
+//! recovery 阶段：还原备份并重新启动旧进程
 
 use crate::config::{Config, RecoveryLaunch};
 use crate::process;
@@ -8,9 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-/// 执行恢复：按 `recovery.restore` 还原备份，再按 `recovery.launch` 启动回滚进程
+/// 执行恢复：按 `recovery.restore` 还原备份，再按 `recovery.launch` 重新启动旧进程
 ///
-/// 还原与启动彼此独立：即使还原失败也会尝试启动回滚进程；两者都尝试完后汇总错误。
+/// 还原与启动彼此独立：即使还原失败也会尝试启动旧进程；两者都尝试完后汇总错误。
 pub(crate) fn execute(config: &Config, backup: Option<&Path>, progress: &Progress) -> Result<()> {
     tracing::info!(
         "recovery stage started: restore={} launch={:?} max_attempts={}",
@@ -130,7 +130,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn scratch(tag: &str) -> PathBuf {
-        let root = PathBuf::from(TEST_DATA_PATH).join(format!("updater-rollback-{tag}-{}", std::process::id()));
+        let root = PathBuf::from(TEST_DATA_PATH).join(format!("updater-recovery-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -172,7 +172,7 @@ mod tests {
             .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"))
     }
 
-    /// 还原失败时仍尝试启动回滚进程，并返回汇总错误
+    /// 还原失败时仍尝试启动旧进程，并返回汇总错误
     #[test]
     fn launch_is_attempted_when_restore_fails() {
         let root = scratch("best-effort");
