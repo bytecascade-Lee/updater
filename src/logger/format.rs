@@ -1,8 +1,7 @@
 //! 日志行格式：时间戳、级别、线程名、目标与位置
 
+use crate::common::time::now_iso8601;
 use crate::logger::level::LogLevel;
-use crate::util::time::ISO8601;
-use jiff::Timestamp;
 use std::fmt;
 use tracing::{Event, Subscriber};
 use tracing_subscriber::{
@@ -21,7 +20,7 @@ const DIM: &str = "\x1b[2m";
 ///
 /// 与普通日志行同为定长 ISO 8601 时间戳 + `[LEVEL]`，但不附带线程、目标与位置。
 pub fn format_capture_line(level: LogLevel, message: &str, ansi: bool) -> String {
-    let mut line = ISO8601(&Timestamp::now()).to_string();
+    let mut line = now_iso8601();
     line.push(' ');
     let tag = format!("[{}]", level.name());
     let padded = format!("{tag:<10}");
@@ -43,7 +42,7 @@ pub struct Timer;
 
 impl FormatTime for Timer {
     fn format_time(&self, w: &mut Writer<'_>) -> fmt::Result {
-        write!(w, "{}", ISO8601(&Timestamp::now()))
+        write!(w, "{}", now_iso8601())
     }
 }
 
