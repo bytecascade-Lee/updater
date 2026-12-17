@@ -1,6 +1,6 @@
 //! launch 阶段：构建并启动新进程，按 `lifecycle.stay_alive` 决定分离、守护或驻留
 
-use crate::config::{CaptureFormat, ExecutionMode, Launch};
+use crate::config::{CaptureFormat, Context as ConfigContext, Execution, ExecutionMode, Launch};
 use crate::logger::{self, CaptureOptions, CaptureWriter};
 use crate::process;
 use crate::progress::Progress;
@@ -17,63 +17,33 @@ const POLL_INTERVAL: Duration = Duration::from_millis(25);
 /// 启动新进程并按生命周期配置等待
 pub(crate) fn execute(config: &Launch, progress: &Progress) -> Result<()> {
     tracing::info!(
-        "launch stage started: mode={:?} path={} stay_alive={} capture_output={}",
+        "launch stage started: mode={:?} path={} stay_alive={} capture_enabled={}",
         config.execution.mode,
         config.execution.path.display(),
         config.lifecycle.stay_alive,
-        config.lifecycle.capture_output
+        config.lifecycle.capture.enabled
     );
     let execution = &config.execution;
 
     // 启动前检查 path 存在
     fs::metadata(&execution.path).with_context(|| format!("launch path {}", execution.path.display()))?;
 
-    let (program, args): (PathBuf, Vec<OsString>) = match execution.mode {
-        ExecutionMode::Direct => (
-            execution.path.clone(),
-            config.context.args.iter().map(OsString::from).collect(),
-        ),
-        ExecutionMode::Interpreted => {
-            if execution.interpreter.is_empty() {
-                bail!("launch.execution.interpreter is empty in interpreted mode");
-            }
-            // 拼接顺序：[interpreter...] [path] [context.args...]
-            let mut args: Vec<OsString> = execution.interpreter.iter().skip(1).map(OsString::from).collect();
-            args.push(execution.path.as_os_str().to_os_string());
-            args.extend(config.context.args.iter().map(OsString::from));
-            (PathBuf::from(&execution.interpreter[0]), args)
-        }
-    };
-
-    // workspace 默认为 path 的父目录
-    let workspace = config
-        .context
-        .workspace
-        .clone()
-        .or_else(|| execution.path.parent().map(Path::to_path_buf))
-        .unwrap_or_else(|| PathBuf::from("."));
-    let mut command = Command::new(&program);
-    command.args(&args);
-    command.current_dir(&workspace);
-    for (key, value) in &config.context.env {
-        command.env(key, value);
-    }
-    command.stdin(Stdio::null());
+    let mut command = build_command(execution, &config.context)?;
 
     let stay_alive = config.lifecycle.stay_alive;
-    let capture_enabled = stay_alive != 0 && config.lifecycle.capture_output;
+    let capture_enabled = stay_alive != 0 && config.lifecycle.capture.enabled;
     let capture = if capture_enabled {
         // 捕获模式下子进程输出会持续写控制台，进度状态行不再显示，避免与其交错
         progress.finish();
         tracing::info!(
             "capturing child output: format={:?} to_file={}",
-            config.lifecycle.capture_format,
-            config.lifecycle.capture_to_file
+            config.lifecycle.capture.format,
+            config.lifecycle.capture.to_file
         );
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         Some(logger::capture_writer(CaptureOptions {
-            log_format: config.lifecycle.capture_format == CaptureFormat::Log,
-            to_file: config.lifecycle.capture_to_file,
+            log_format: config.lifecycle.capture.format == CaptureFormat::Log,
+            to_file: config.lifecycle.capture.to_file,
         }))
     } else {
         command.stdout(Stdio::null()).stderr(Stdio::null());
@@ -146,6 +116,40 @@ pub(crate) fn execute(config: &Launch, progress: &Progress) -> Result<()> {
         writer.flush_pending();
     }
     result
+}
+
+/// 按 execution + context 构造子进程命令（launch 与 recovery 共用）
+///
+/// `context.env` 叠加在继承环境之上，同名键覆盖；`workspace` 省略时取 `path` 父目录。
+pub(crate) fn build_command(execution: &Execution, context: &ConfigContext) -> Result<Command> {
+    let (program, args): (PathBuf, Vec<OsString>) = match execution.mode {
+        ExecutionMode::Direct => (execution.path.clone(), context.args.iter().map(OsString::from).collect()),
+        ExecutionMode::Interpreted => {
+            if execution.interpreter.is_empty() {
+                bail!("interpreter is empty in interpreted mode");
+            }
+            // 拼接顺序：[interpreter...] [path] [context.args...]
+            let mut args: Vec<OsString> = execution.interpreter.iter().skip(1).map(OsString::from).collect();
+            args.push(execution.path.as_os_str().to_os_string());
+            args.extend(context.args.iter().map(OsString::from));
+            (PathBuf::from(&execution.interpreter[0]), args)
+        }
+    };
+
+    // workspace 默认为 path 的父目录
+    let workspace = context
+        .workspace
+        .clone()
+        .or_else(|| execution.path.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut command = Command::new(&program);
+    command.args(&args);
+    command.current_dir(&workspace);
+    for (key, value) in &context.env {
+        command.env(key, value);
+    }
+    command.stdin(Stdio::null());
+    Ok(command)
 }
 
 /// 捕获模式下为子进程 stdout/stderr 各起一个转发线程
@@ -280,9 +284,9 @@ mod tests {
     #[test]
     fn capture_mode_runs_without_output_target() {
         let mut config = launch(shell("echo hello"), -1);
-        config.lifecycle.capture_output = true;
-        config.lifecycle.capture_format = CaptureFormat::Log;
-        config.lifecycle.capture_to_file = false;
+        config.lifecycle.capture.enabled = true;
+        config.lifecycle.capture.format = CaptureFormat::Log;
+        config.lifecycle.capture.to_file = false;
         execute(&config, &Progress::new(false)).unwrap();
     }
 }

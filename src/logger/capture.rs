@@ -1,6 +1,6 @@
 //! 子进程输出捕获
 //!
-//! 对应 `launch.lifecycle.capture_output` / `capture_format` / `capture_to_file`：
+//! 对应 `launch.lifecycle.capture` 的 `enabled` / `format` / `to_file`：
 //! - `log` 形态：按行切分，经 [`format_capture_line`](crate::logger::format::format_capture_line) 投递；
 //!   控制台按控制台级别过滤，文件一路绕过文件级别阈值强制落盘；
 //! - `raw` 形态：字节原样透传，不受级别约束。

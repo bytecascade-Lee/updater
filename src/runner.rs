@@ -1,10 +1,10 @@
-//! 更新流程编排：wait → update → launch →（可选 rollback）
+//! 更新流程编排：wait → update → launch →（可选恢复）
 //!
-//! 退出码：0 成功；2 wait 失败；3 update 失败；4 launch 失败（含回滚成功）；
-//! 5 rollback 失败。
+//! 退出码：0 成功；2 wait 失败；3 update 失败；4 launch 失败（含恢复成功）；
+//! 5 recovery 失败。
 //!
-//! 备份清理（`update.backup.cleanup_on_success`）绑定在 launch 阶段成功返回之后：
-//! 只要 launch 仍可能失败回滚，备份就必须保留。
+//! 备份清理（`backup.cleanup_on_success`）绑定在 launch 阶段成功返回之后：
+//! 只要 launch 仍可能失败触发恢复，备份就必须保留。
 
 mod launch;
 mod rollback;
@@ -42,7 +42,7 @@ fn run_inner(config: &Config, progress: &Progress) -> u8 {
         return EXIT_WAIT_FAILED;
     }
 
-    let backup = match update::execute(&config.update, log_file.as_deref(), progress) {
+    let backup = match update::execute(&config.update, &config.backup, log_file.as_deref(), progress) {
         Ok(backup) => backup,
         Err(error) => {
             tracing::error!("update stage failed: {error:#}");
@@ -52,19 +52,19 @@ fn run_inner(config: &Config, progress: &Progress) -> u8 {
 
     if let Err(error) = launch::execute(&config.launch, progress) {
         tracing::error!("launch stage failed: {error:#}");
-        if config.rollback.enabled && config.update.backup.enabled {
-            tracing::warn!("launch failed; attempting rollback");
+        if config.recovery.restore || config.recovery.launch.is_some() {
+            tracing::warn!("launch failed; attempting recovery");
             if let Err(error) = rollback::execute(config, backup.as_deref(), progress) {
-                tracing::error!("rollback stage failed: {error:#}");
+                tracing::error!("recovery stage failed: {error:#}");
                 return EXIT_ROLLBACK_FAILED;
             }
-            tracing::warn!("rollback completed; new process was not started");
+            tracing::warn!("recovery completed; new process was not started");
             return EXIT_LAUNCH_FAILED;
         }
         return EXIT_LAUNCH_FAILED;
     }
 
-    if config.update.backup.enabled && config.update.backup.cleanup_on_success {
+    if config.backup.enabled && config.backup.cleanup_on_success {
         update::cleanup_backup(&config.update, backup.as_deref(), progress);
     }
 
@@ -77,8 +77,8 @@ mod tests {
     use super::*;
     use crate::common::paths::TEST_DATA_PATH;
     use crate::config::{
-        Backup, Config, Context, DEFAULT_WAIT_TIMEOUT, Execution, ExecutionMode, Launch, Lifecycle, Rollback, Runtime,
-        Update, Wait,
+        Backup, Config, Context, DEFAULT_WAIT_TIMEOUT, Execution, ExecutionMode, Launch, Lifecycle, Recovery,
+        RecoveryLaunch, Runtime, Update, UpdateMode, Wait,
     };
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -140,17 +140,16 @@ mod tests {
             update: Update {
                 source,
                 target,
+                mode: UpdateMode::Replace,
                 preserve: Vec::new(),
-                clean_before_copy: true,
-                backup: Backup {
-                    enabled: true,
-                    location: Some(root.join("backup")),
-                    exclude: Vec::new(),
-                    cleanup_on_success: true,
-                },
+            },
+            backup: Backup {
+                enabled: true,
+                location: Some(root.join("backup")),
+                cleanup_on_success: true,
             },
             launch: launch(cmd_execution(), vec!["/c".into(), "exit 0".into()], 0),
-            rollback: Rollback::default(),
+            recovery: Recovery::default(),
         }
     }
 
@@ -210,9 +209,9 @@ mod tests {
         let root = scratch("rollbackok");
         let mut config = base_config(&root);
         config.launch = launch(cmd_execution(), vec!["/c".into(), "exit 1".into()], -1);
-        config.rollback = Rollback {
-            enabled: true,
-            fallback_executable: None,
+        config.recovery = Recovery {
+            restore: true,
+            launch: None,
             max_attempts: 1,
         };
 
@@ -222,15 +221,22 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    /// 回滚阶段自身失败返回 5
+    /// 恢复阶段自身失败返回 5
     #[test]
     fn rollback_failure_returns_5() {
         let root = scratch("rollbackfail");
         let mut config = base_config(&root);
         config.launch = launch(cmd_execution(), vec!["/c".into(), "exit 1".into()], -1);
-        config.rollback = Rollback {
-            enabled: true,
-            fallback_executable: Some(root.join("does-not-exist.exe")),
+        config.recovery = Recovery {
+            restore: true,
+            launch: Some(RecoveryLaunch {
+                execution: Execution {
+                    mode: ExecutionMode::Direct,
+                    path: root.join("does-not-exist.exe"),
+                    interpreter: Vec::new(),
+                },
+                context: Default::default(),
+            }),
             max_attempts: 1,
         };
 
