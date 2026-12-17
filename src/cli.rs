@@ -114,7 +114,7 @@ fn build_info_rows() -> Vec<(&'static str, String)> {
 /// 命令段由 [`args::SPECS`] 生成，命令顺序即用户的理解顺序。
 fn help_text() -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "updater — Tauri 便携版自动更新器");
+    let _ = writeln!(out, "updater — 便携应用自动更新器");
     let _ = writeln!(out);
     let _ = writeln!(out, "用法：");
     let _ = writeln!(out, "  updater <config.json>");

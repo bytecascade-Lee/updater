@@ -3,7 +3,7 @@ name = "updater"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Tauri 便携版自动更新器"
+description = "便携应用自动更新器"
 license = "MIT"
 
 [dependencies]

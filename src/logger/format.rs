@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn target_is_reduced_to_crate() {
         assert_eq!(crate_name("updater::logger::format"), "updater");
-        assert_eq!(crate_name("tauri_plugin_updater::updater"), "tauri_plugin_updater");
+        assert_eq!(crate_name("external_crate::helper"), "external_crate");
         assert_eq!(crate_name(""), "");
     }
 
