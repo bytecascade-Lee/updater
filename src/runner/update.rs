@@ -8,13 +8,26 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// update 阶段失败：若备份已完成，携带备份目录供恢复使用
+#[derive(Debug)]
+pub(crate) struct UpdateFailure {
+    pub error: anyhow::Error,
+    pub backup: Option<PathBuf>,
+}
+
+impl std::fmt::Display for UpdateFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.error)
+    }
+}
+
 /// 执行更新阶段，返回实际使用的备份目录（备份未启用时 `None`）
 pub(crate) fn execute(
     update: &Update,
     backup: &Backup,
     log_file: Option<&Path>,
     progress: &Progress,
-) -> Result<Option<PathBuf>> {
+) -> Result<Option<PathBuf>, UpdateFailure> {
     tracing::info!(
         "update stage started: source={} target={} mode={:?} backup_enabled={}",
         update.source.display(),
@@ -26,9 +39,14 @@ pub(crate) fn execute(
     let preserve = update.preserve_paths();
 
     // 0. 预检：source 必须存在且为目录，避免清理 target 后才发现无文件可复制
-    let source_metadata = fs::metadata(&update.source).with_context(|| format!("读取 {}", update.source.display()))?;
+    let source_metadata = fs::metadata(&update.source)
+        .with_context(|| format!("读取 {}", update.source.display()))
+        .map_err(|error| UpdateFailure { error, backup: None })?;
     if !source_metadata.is_dir() {
-        bail!("update.source {} 不是目录", update.source.display());
+        return Err(UpdateFailure {
+            error: anyhow::anyhow!("update.source {} 不是目录", update.source.display()),
+            backup: None,
+        });
     }
 
     // 1. 自检：updater 自身 / 日志文件位于 target 内时仅记录警告，不阻塞流程
@@ -52,7 +70,11 @@ pub(crate) fn execute(
     }
 
     // 2. 备份：保留路径（含嵌套 source）与 updater 自身、日志一并排除
-    let backup_location = if backup.enabled {
+    // 备份未完成时失败不携带路径，避免拿半成品备份还原
+    let backup_location = (|| -> Result<Option<PathBuf>> {
+        if !backup.enabled {
+            return Ok(None);
+        }
         let location = match &backup.location {
             Some(location) => location.clone(),
             None => {
@@ -78,10 +100,9 @@ pub(crate) fn execute(
             .with_context(|| format!("backup {} -> {}", update.target.display(), location.display()))?;
         tracing::info!("backup completed: {} -> {}", update.target.display(), location.display());
         progress.update(format!("[update] backup done: {}", base_name(&location)));
-        Some(location)
-    } else {
-        None
-    };
+        Ok(Some(location))
+    })()
+    .map_err(|error| UpdateFailure { error, backup: None })?;
 
     // 3. 清理
     if update.mode == UpdateMode::Replace {
@@ -96,7 +117,11 @@ pub(crate) fn execute(
             update.preserve.len()
         ));
         clean_target(&update.target, &preserve, self_path.as_deref(), log_file)
-            .with_context(|| format!("clean {}", update.target.display()))?;
+            .with_context(|| format!("clean {}", update.target.display()))
+            .map_err(|error| UpdateFailure {
+                error,
+                backup: backup_location.clone(),
+            })?;
         tracing::info!("clean completed: {}", update.target.display());
     }
 
@@ -108,7 +133,11 @@ pub(crate) fn execute(
         update.target.display()
     ));
     sync_source_to_target(&update.source, &update.target, &preserve, log_file)
-        .with_context(|| format!("copy {} -> {}", update.source.display(), update.target.display()))?;
+        .with_context(|| format!("copy {} -> {}", update.source.display(), update.target.display()))
+        .map_err(|error| UpdateFailure {
+            error,
+            backup: backup_location.clone(),
+        })?;
     tracing::info!("copy completed: {} -> {}", update.source.display(), update.target.display());
     Ok(backup_location)
 }

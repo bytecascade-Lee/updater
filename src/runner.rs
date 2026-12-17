@@ -44,15 +44,23 @@ fn run_inner(config: &Config, progress: &Progress) -> u8 {
 
     let backup = match update::execute(&config.update, &config.backup, log_file.as_deref(), progress) {
         Ok(backup) => backup,
-        Err(error) => {
-            tracing::error!("update stage failed: {error:#}");
+        Err(failure) => {
+            tracing::error!("update stage failed: {:#}", failure.error);
+            if recovery_enabled(config) {
+                tracing::warn!("update failed; attempting recovery");
+                if let Err(error) = rollback::execute(config, failure.backup.as_deref(), progress) {
+                    tracing::error!("recovery stage failed: {error:#}");
+                    return EXIT_ROLLBACK_FAILED;
+                }
+                tracing::warn!("recovery completed after update failure");
+            }
             return EXIT_UPDATE_FAILED;
         }
     };
 
     if let Err(error) = launch::execute(&config.launch, progress) {
         tracing::error!("launch stage failed: {error:#}");
-        if config.recovery.restore || config.recovery.launch.is_some() {
+        if recovery_enabled(config) {
             tracing::warn!("launch failed; attempting recovery");
             if let Err(error) = rollback::execute(config, backup.as_deref(), progress) {
                 tracing::error!("recovery stage failed: {error:#}");
@@ -70,6 +78,10 @@ fn run_inner(config: &Config, progress: &Progress) -> u8 {
 
     tracing::info!("updater finished successfully");
     EXIT_OK
+}
+
+fn recovery_enabled(config: &Config) -> bool {
+    config.recovery.restore || config.recovery.launch.is_some()
 }
 
 #[cfg(test)]
@@ -187,6 +199,32 @@ mod tests {
         config.update.source = root.join("missing");
 
         assert_eq!(run(&config, &Progress::new(false)), EXIT_UPDATE_FAILED);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// update 失败且启用恢复：还原已完成备份后返回 3，preserve 目录保持现状
+    #[test]
+    fn update_failure_with_recovery_restores_backup_returns_3() {
+        let root = scratch("updatefail-recover");
+        let mut config = base_config(&root);
+        fs::create_dir_all(config.update.target.join("data")).unwrap();
+        fs::write(config.update.target.join("data/keep"), "file").unwrap();
+        fs::create_dir_all(config.update.source.join("data/keep")).unwrap();
+        fs::write(config.update.source.join("data/keep/child.txt"), "child").unwrap();
+        config.update.preserve = vec![PathBuf::from("data")];
+        config.recovery = Recovery {
+            restore: true,
+            launch: None,
+            max_attempts: 1,
+        };
+
+        assert_eq!(run(&config, &Progress::new(false)), EXIT_UPDATE_FAILED);
+        assert_eq!(
+            fs::read_to_string(config.update.target.join("app.txt")).unwrap(),
+            "old",
+            "update 失败后应还原备份"
+        );
+        assert_eq!(fs::read_to_string(config.update.target.join("data/keep")).unwrap(), "file");
         let _ = fs::remove_dir_all(root);
     }
 
