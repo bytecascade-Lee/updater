@@ -28,7 +28,7 @@ pub(crate) fn execute(config: &Config, backup: Option<&Path>, progress: &Progres
         backup.display(),
         config.update.target.display()
     ));
-    super::update::copy_dir(backup, &config.update.target, &[])
+    super::update::copy_dir_skipping_dst(backup, &config.update.target, &config.update.preserve)
         .with_context(|| format!("restore {} -> {}", backup.display(), config.update.target.display()))?;
     tracing::info!("restored {} -> {}", backup.display(), config.update.target.display());
     progress.update("[rollback] backup restored");
@@ -129,6 +129,27 @@ mod tests {
         execute(&config, Some(&backup), &Progress::new(false)).unwrap();
         assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "old");
         assert_eq!(fs::read_to_string(target.join("nested/data.txt")).unwrap(), "old data");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// 还原不得覆盖 preserve 目录中的现有文件
+    #[test]
+    fn restore_skips_preserved_entries() {
+        let root = scratch("preserve");
+        let backup = root.join("backup");
+        let target = root.join("app");
+        fs::create_dir_all(backup.join("temp")).unwrap();
+        fs::create_dir_all(target.join("temp")).unwrap();
+        fs::write(backup.join("app.exe"), "old").unwrap();
+        fs::write(backup.join("temp/state.txt"), "backup state").unwrap();
+        fs::write(target.join("app.exe"), "new").unwrap();
+        fs::write(target.join("temp/state.txt"), "live state").unwrap();
+
+        let mut config = config(&target);
+        config.update.preserve = vec![target.join("temp")];
+        execute(&config, Some(&backup), &Progress::new(false)).unwrap();
+        assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "old");
+        assert_eq!(fs::read_to_string(target.join("temp/state.txt")).unwrap(), "live state");
         let _ = fs::remove_dir_all(root);
     }
 
