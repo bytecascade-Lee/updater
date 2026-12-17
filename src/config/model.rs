@@ -1,7 +1,8 @@
 //! 配置数据结构与默认值
 
 use crate::logger::LogLevel;
-use serde::{Deserialize, Deserializer};
+use crate::util::serde::{default_true, optional_path};
+use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -49,7 +50,7 @@ pub struct Runtime {
 #[serde(default, deny_unknown_fields)]
 pub struct Log {
     /// 日志文件路径；`None`（省略 / 空串 / null）表示不写日志文件
-    #[serde(deserialize_with = "optional_path")]
+    #[serde(deserialize_with = "optional_path::deserialize")]
     pub file: Option<PathBuf>,
     pub level: LogLevels,
 }
@@ -121,7 +122,7 @@ pub enum UpdateMode {
 pub struct Backup {
     pub enabled: bool,
     /// 备份目录；`None` 时自动生成
-    #[serde(deserialize_with = "optional_path")]
+    #[serde(deserialize_with = "optional_path::deserialize")]
     pub location: Option<PathBuf>,
     pub cleanup_on_success: bool,
 }
@@ -157,16 +158,19 @@ pub enum ExecutionMode {
     Interpreted,
 }
 
-/// 运行时环境
+/// 运行时环境；各字段可省略 / 为 null
+///
+/// 顶层 `launch.context` 中省略的字段等价于空值；
+/// `recovery.launch.context` 中省略的字段表示继承顶层 `launch.context`。
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Context {
-    /// 子进程工作目录；`None` 时取 path 所在目录
-    #[serde(deserialize_with = "optional_path")]
+    /// 子进程工作目录；`None` 时取 path 所在目录（恢复启动时可继承顶层值）
+    #[serde(deserialize_with = "optional_path::deserialize")]
     pub workspace: Option<PathBuf>,
-    pub args: Vec<String>,
+    pub args: Option<Vec<String>>,
     /// 叠加到继承环境之上；同名键覆盖，其余键保持继承值
-    pub env: BTreeMap<String, String>,
+    pub env: Option<BTreeMap<String, String>>,
 }
 
 /// 更新器驻留行为
@@ -180,10 +184,13 @@ pub struct Lifecycle {
 
 /// 子进程输出捕获设置
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct Capture {
+    #[serde(default)]
     pub enabled: bool,
+    #[serde(default)]
     pub format: CaptureFormat,
+    #[serde(default = "default_true")]
     pub to_file: bool,
 }
 
@@ -192,7 +199,7 @@ impl Default for Capture {
         Self {
             enabled: false,
             format: CaptureFormat::Log,
-            to_file: true,
+            to_file: default_true(),
         }
     }
 }
@@ -232,47 +239,22 @@ impl Default for Recovery {
 /// 失败恢复时启动的应用
 ///
 /// `execution` 必须独立给出（可执行文件/解释器不继承）；
-/// `context` 各字段省略时继承顶层 `launch.context`。
+/// `context` 复用 [`Context`]，各字段省略时继承顶层 `launch.context`。
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RecoveryLaunch {
     pub execution: Execution,
     #[serde(default)]
-    pub context: RecoveryContext,
+    pub context: Context,
 }
 
 impl RecoveryLaunch {
     /// 用顶层 `launch.context` 补齐未覆盖的字段
     pub fn resolve_context(&self, base: &Context) -> Context {
-        self.context.resolve(base)
-    }
-}
-
-/// 恢复启动的 context 覆盖：字段省略 / null 表示继承顶层 `launch.context`
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct RecoveryContext {
-    #[serde(deserialize_with = "optional_path")]
-    pub workspace: Option<PathBuf>,
-    pub args: Option<Vec<String>>,
-    pub env: Option<BTreeMap<String, String>>,
-}
-
-impl RecoveryContext {
-    pub fn resolve(&self, base: &Context) -> Context {
         Context {
-            workspace: self.workspace.clone().or_else(|| base.workspace.clone()),
-            args: self.args.clone().unwrap_or_else(|| base.args.clone()),
-            env: self.env.clone().unwrap_or_else(|| base.env.clone()),
+            workspace: self.context.workspace.clone().or_else(|| base.workspace.clone()),
+            args: self.context.args.clone().or_else(|| base.args.clone()),
+            env: self.context.env.clone().or_else(|| base.env.clone()),
         }
     }
-}
-
-/// 空串 / null / 省略均归一化为 `None`，非空串按路径解析
-fn optional_path<'de, D>(deserializer: D) -> Result<Option<PathBuf>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let raw = Option::<String>::deserialize(deserializer)?;
-    Ok(raw.filter(|text| !text.is_empty()).map(PathBuf::from))
 }
