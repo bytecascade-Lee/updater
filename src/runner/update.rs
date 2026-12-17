@@ -1,6 +1,6 @@
 //! update 阶段：自检警报 → 备份 → 清理 → 拷贝（顺序不可颠倒）
 
-use crate::config::Update;
+use crate::config::{Backup, Update, UpdateMode};
 use crate::progress::Progress;
 use crate::util::path::{is_inside, normalize, path_in_set};
 use anyhow::{Context, Result, bail};
@@ -9,15 +9,21 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// 执行更新阶段，返回实际使用的备份目录（备份未启用时 `None`）
-pub(crate) fn execute(update: &Update, log_file: Option<&Path>, progress: &Progress) -> Result<Option<PathBuf>> {
+pub(crate) fn execute(
+    update: &Update,
+    backup: &Backup,
+    log_file: Option<&Path>,
+    progress: &Progress,
+) -> Result<Option<PathBuf>> {
     tracing::info!(
-        "update stage started: source={} target={} clean_before_copy={} backup_enabled={}",
+        "update stage started: source={} target={} mode={:?} backup_enabled={}",
         update.source.display(),
         update.target.display(),
-        update.clean_before_copy,
-        update.backup.enabled
+        update.mode,
+        backup.enabled
     );
     let self_path = std::env::current_exe().ok();
+    let preserve = update.preserve_paths();
 
     // 0. 预检：source 必须存在且为目录，避免清理 target 后才发现无文件可复制
     let source_metadata = fs::metadata(&update.source).with_context(|| format!("读取 {}", update.source.display()))?;
@@ -45,9 +51,9 @@ pub(crate) fn execute(update: &Update, log_file: Option<&Path>, progress: &Progr
         );
     }
 
-    // 2. 备份
-    let backup_location = if update.backup.enabled {
-        let location = match &update.backup.location {
+    // 2. 备份：保留路径（含嵌套 source）与 updater 自身、日志一并排除
+    let backup_location = if backup.enabled {
+        let location = match &backup.location {
             Some(location) => location.clone(),
             None => {
                 let location = default_backup_location(&update.target);
@@ -55,7 +61,7 @@ pub(crate) fn execute(update: &Update, log_file: Option<&Path>, progress: &Progr
                 location
             }
         };
-        let mut exclude = update.backup.exclude.clone();
+        let mut exclude = preserve.clone();
         if let Some(self_path) = &self_path {
             exclude.push(self_path.clone());
         }
@@ -78,7 +84,7 @@ pub(crate) fn execute(update: &Update, log_file: Option<&Path>, progress: &Progr
     };
 
     // 3. 清理
-    if update.clean_before_copy {
+    if update.mode == UpdateMode::Replace {
         tracing::info!(
             "cleaning {} (preserving {} entries)",
             update.target.display(),
@@ -89,7 +95,7 @@ pub(crate) fn execute(update: &Update, log_file: Option<&Path>, progress: &Progr
             update.target.display(),
             update.preserve.len()
         ));
-        clean_target(&update.target, &update.preserve, self_path.as_deref(), log_file)
+        clean_target(&update.target, &preserve, self_path.as_deref(), log_file)
             .with_context(|| format!("clean {}", update.target.display()))?;
         tracing::info!("clean completed: {}", update.target.display());
     }
@@ -101,7 +107,7 @@ pub(crate) fn execute(update: &Update, log_file: Option<&Path>, progress: &Progr
         update.source.display(),
         update.target.display()
     ));
-    sync_source_to_target(&update.source, &update.target, &update.preserve, log_file)
+    sync_source_to_target(&update.source, &update.target, &preserve, log_file)
         .with_context(|| format!("copy {} -> {}", update.source.display(), update.target.display()))?;
     tracing::info!("copy completed: {} -> {}", update.source.display(), update.target.display());
     Ok(backup_location)
@@ -317,9 +323,8 @@ mod tests {
         Update {
             source: source.to_path_buf(),
             target: target.to_path_buf(),
+            mode: UpdateMode::Replace,
             preserve: Vec::new(),
-            clean_before_copy: true,
-            backup: Backup::default(),
         }
     }
 
@@ -341,20 +346,21 @@ mod tests {
         fs::write(target.join("updater.log"), "live log").unwrap();
 
         let mut config = update(&source, &target);
-        config.preserve = vec![target.join("temp")];
-        config.backup = Backup {
+        config.preserve = vec![PathBuf::from("temp")];
+        let backup_config = Backup {
             enabled: true,
             location: Some(backup.clone()),
-            exclude: vec![target.join("temp")],
             cleanup_on_success: false,
         };
         let log_file = target.join("updater.log");
 
-        let location = execute(&config, Some(&log_file), &Progress::new(false)).unwrap().unwrap();
+        let location = execute(&config, &backup_config, Some(&log_file), &Progress::new(false))
+            .unwrap()
+            .unwrap();
         assert_eq!(location, backup);
         assert_eq!(fs::read_to_string(backup.join("app.exe")).unwrap(), "old");
         assert_eq!(fs::read_to_string(backup.join("keep.txt")).unwrap(), "keep");
-        assert!(!backup.join("temp").exists(), "排除集合应跳过整个子树");
+        assert!(!backup.join("temp").exists(), "preserve 子树应被备份跳过");
         assert!(!backup.join("updater.log").exists(), "运行中的更新器日志文件应被隐式排除");
 
         assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "new");
@@ -374,12 +380,17 @@ mod tests {
         fs::write(target.join("app.exe"), "old").unwrap();
 
         let mut config = update(&root.join("missing"), &target);
-        let error = execute(&config, None, &Progress::new(false)).unwrap_err().to_string();
+        let backup = Backup::default();
+        let error = execute(&config, &backup, None, &Progress::new(false))
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("missing"), "{error}");
         assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "old");
 
         config.source = target.join("app.exe");
-        let error = execute(&config, None, &Progress::new(false)).unwrap_err().to_string();
+        let error = execute(&config, &backup, None, &Progress::new(false))
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("不是目录"), "{error}");
         assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "old");
         let _ = fs::remove_dir_all(root);
@@ -405,15 +416,16 @@ mod tests {
         fs::write(source.join("data/new.txt"), "new data").unwrap();
 
         let mut config = update(&source, &target);
-        config.preserve = vec![target.join("data")];
-        config.backup = Backup {
+        config.preserve = vec![PathBuf::from("data")];
+        let backup_config = Backup {
             enabled: true,
             location: Some(backup.clone()),
-            exclude: vec![target.join("data")],
             cleanup_on_success: false,
         };
 
-        let location = execute(&config, None, &Progress::new(false)).unwrap().unwrap();
+        let location = execute(&config, &backup_config, None, &Progress::new(false))
+            .unwrap()
+            .unwrap();
         assert_eq!(location, backup);
         assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "new");
         assert_eq!(
@@ -439,15 +451,16 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         fs::write(source.join("a.txt"), "new").unwrap();
         fs::write(target.join("a.txt"), "old").unwrap();
-        let mut config = update(&source, &target);
-        config.backup = Backup {
+        let config = update(&source, &target);
+        let backup_config = Backup {
             enabled: true,
             location: None,
-            exclude: Vec::new(),
             cleanup_on_success: true,
         };
 
-        let backup = execute(&config, None, &Progress::new(false)).unwrap().unwrap();
+        let backup = execute(&config, &backup_config, None, &Progress::new(false))
+            .unwrap()
+            .unwrap();
         assert!(backup.exists());
         cleanup_backup(&config, Some(&backup), &Progress::new(false));
         assert!(!backup.exists());
@@ -461,7 +474,7 @@ mod tests {
         let root = scratch("ancestor").0;
         let target = root.join("app");
         fs::create_dir_all(&target).unwrap();
-        let mut config = update(&root.join("src"), &target);
+        let config = update(&root.join("src"), &target);
 
         cleanup_backup(&config, Some(&root), &Progress::new(false));
         assert!(target.exists(), "祖先目录不能被删");
@@ -471,7 +484,6 @@ mod tests {
 
         // 空备份位置与不存在的备份都静默跳过
         cleanup_backup(&config, None, &Progress::new(false));
-        config.backup.location = None;
         cleanup_backup(&config, Some(&root.join("missing")), &Progress::new(false));
         let _ = fs::remove_dir_all(root);
     }
