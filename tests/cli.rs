@@ -25,7 +25,7 @@ fn help_exits_zero_and_prints_usage() {
     assert!(output.stderr.is_empty());
 
     let stdout = stdout_text(&output);
-    assert!(stdout.contains("updater — Tauri 便携版自动更新器"));
+    assert!(stdout.contains("updater — 便携应用自动更新器"));
     assert!(stdout.contains("用法："));
     for flag in ["--help", "--version", "--build-info", "--json"] {
         assert!(stdout.contains(flag), "帮助缺少 {flag}");

@@ -1,4 +1,4 @@
-//! Tauri 便携版自动更新器
+//! 便携应用自动更新器
 
 pub mod app_info;
 pub mod cli;
