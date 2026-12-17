@@ -19,6 +19,12 @@ pub(crate) fn execute(update: &Update, log_file: Option<&Path>, progress: &Progr
     );
     let self_path = std::env::current_exe().ok();
 
+    // 0. 预检：source 必须存在且为目录，避免清理 target 后才发现无文件可复制
+    let source_metadata = fs::metadata(&update.source).with_context(|| format!("读取 {}", update.source.display()))?;
+    if !source_metadata.is_dir() {
+        bail!("update.source {} 不是目录", update.source.display());
+    }
+
     // 1. 自检：updater 自身 / 日志文件位于 target 内时仅记录警告，不阻塞流程
     if let Some(self_path) = &self_path
         && is_inside(self_path, &update.target)
@@ -157,26 +163,35 @@ fn default_backup_location(target: &Path) -> PathBuf {
     parent.join(format!("{base}.bak-{stamp}"))
 }
 
-/// 递归复制 `src` 到 `dst`；命中 `exclude` 的路径被跳过（目录整树跳过）
+/// 递归复制 `src` 到 `dst`；命中 `exclude` 的源路径被跳过（目录整树跳过）
 pub(crate) fn copy_dir(src: &Path, dst: &Path, exclude: &[PathBuf]) -> Result<()> {
-    let metadata = fs::metadata(src).with_context(|| format!("读取 {}", src.display()))?;
-    if path_in_set(src, exclude) {
+    copy_tree(src, dst, &|source, _target| path_in_set(source, exclude))
+}
+
+/// 递归复制 `src` 到 `dst`；命中 `exclude` 的目标路径被跳过（用于还原时保护 preserve）
+pub(crate) fn copy_dir_skipping_dst(src: &Path, dst: &Path, exclude: &[PathBuf]) -> Result<()> {
+    copy_tree(src, dst, &|_source, target| path_in_set(target, exclude))
+}
+
+fn copy_tree(src: &Path, dst: &Path, skip: &dyn Fn(&Path, &Path) -> bool) -> Result<()> {
+    if skip(src, dst) {
         return Ok(());
     }
+    let metadata = fs::metadata(src).with_context(|| format!("读取 {}", src.display()))?;
     if metadata.is_dir() {
         fs::create_dir_all(dst).with_context(|| format!("创建目录 {}", dst.display()))?;
         for entry in fs::read_dir(src).with_context(|| format!("读取目录 {}", src.display()))? {
             let entry = entry.with_context(|| format!("读取目录项 {}", src.display()))?;
             let path = entry.path();
-            if path_in_set(&path, exclude) {
+            let target = dst.join(entry.file_name());
+            if skip(&path, &target) {
                 continue;
             }
-            let target = dst.join(entry.file_name());
             let file_type = entry
                 .file_type()
                 .with_context(|| format!("读取文件类型 {}", path.display()))?;
             if file_type.is_dir() {
-                copy_dir(&path, &target, exclude)?;
+                copy_tree(&path, &target, skip)?;
             } else {
                 copy_file(&path, &target)?;
             }
@@ -241,10 +256,10 @@ fn remove_tree(dir: &Path, preserve: &[PathBuf], self_norm: Option<&str>, log_no
 /// 命中 updater 日志文件的路径不写入。
 fn sync_source_to_target(source: &Path, target: &Path, preserve: &[PathBuf], log_file: Option<&Path>) -> Result<()> {
     let log_norm = log_file.map(normalize);
-    sync_dir(source, target, preserve, log_norm.as_deref())
+    sync_dir(source, target, source, preserve, log_norm.as_deref())
 }
 
-fn sync_dir(source: &Path, target: &Path, preserve: &[PathBuf], log_norm: Option<&str>) -> Result<()> {
+fn sync_dir(source: &Path, target: &Path, source_root: &Path, preserve: &[PathBuf], log_norm: Option<&str>) -> Result<()> {
     let metadata = fs::metadata(source).with_context(|| format!("读取 {}", source.display()))?;
     if !metadata.is_dir() {
         bail!("update.source {} 不是目录", source.display());
@@ -254,11 +269,19 @@ fn sync_dir(source: &Path, target: &Path, preserve: &[PathBuf], log_norm: Option
         let entry = entry.with_context(|| format!("读取目录项 {}", source.display()))?;
         let source_path = entry.path();
         let target_path = target.join(entry.file_name());
+        if is_inside(&target_path, source_root) {
+            tracing::warn!(
+                "skip writing {}: it is inside update.source {}",
+                target_path.display(),
+                source_root.display()
+            );
+            continue;
+        }
         let file_type = entry
             .file_type()
             .with_context(|| format!("读取文件类型 {}", source_path.display()))?;
         if file_type.is_dir() {
-            sync_dir(&source_path, &target_path, preserve, log_norm)?;
+            sync_dir(&source_path, &target_path, source_root, preserve, log_norm)?;
             continue;
         }
         let target_norm = normalize(&target_path);
@@ -339,6 +362,70 @@ mod tests {
         assert_eq!(fs::read_to_string(target.join("temp/old.txt")).unwrap(), "old temp");
         assert_eq!(fs::read_to_string(target.join("temp/new.txt")).unwrap(), "new temp");
         assert_eq!(fs::read_to_string(target.join("updater.log")).unwrap(), "live log");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// source 缺失或不是目录时，在清理 target 之前失败
+    #[test]
+    fn missing_source_does_not_touch_target() {
+        let root = scratch("preflight").0;
+        let target = root.join("app");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("app.exe"), "old").unwrap();
+
+        let mut config = update(&root.join("missing"), &target);
+        let error = execute(&config, None, &Progress::new(false)).unwrap_err().to_string();
+        assert!(error.contains("missing"), "{error}");
+        assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "old");
+
+        config.source = target.join("app.exe");
+        let error = execute(&config, None, &Progress::new(false)).unwrap_err().to_string();
+        assert!(error.contains("不是目录"), "{error}");
+        assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "old");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// source 位于 target 的 preserve 目录内：清理不删源，同步不写进 source 自身
+    #[test]
+    fn nested_source_inside_target_is_safe() {
+        let root = scratch("nested").0;
+        let target = root.join("app");
+        let source = target.join("data/temp/update/staging/portable-source-0.9.0");
+        let backup = target.join("data/temp/update/backup/bak");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(&backup).unwrap();
+        fs::create_dir_all(target.join("data/logs")).unwrap();
+        fs::write(target.join("app.exe"), "old").unwrap();
+        fs::write(target.join("data/logs/live.log"), "live").unwrap();
+        fs::write(source.join("app.exe"), "new").unwrap();
+        // 模拟新包带 data 树且目标路径正好映射回 source 自身
+        let nested = source.join("data/temp/update/staging/portable-source-0.9.0");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("self.txt"), "must not be copied").unwrap();
+        fs::write(source.join("data/new.txt"), "new data").unwrap();
+
+        let mut config = update(&source, &target);
+        config.preserve = vec![target.join("data")];
+        config.backup = Backup {
+            enabled: true,
+            location: Some(backup.clone()),
+            exclude: vec![target.join("data")],
+            cleanup_on_success: false,
+        };
+
+        let location = execute(&config, None, &Progress::new(false)).unwrap().unwrap();
+        assert_eq!(location, backup);
+        assert_eq!(fs::read_to_string(target.join("app.exe")).unwrap(), "new");
+        assert_eq!(
+            fs::read_to_string(source.join("app.exe")).unwrap(),
+            "new",
+            "清理不得删除 source"
+        );
+        assert_eq!(fs::read_to_string(target.join("data/logs/live.log")).unwrap(), "live");
+        assert_eq!(fs::read_to_string(source.join("data/new.txt")).unwrap(), "new data");
+        assert!(!source.join("self.txt").exists(), "同步不得写入 update.source 自身");
+        assert_eq!(fs::read_to_string(backup.join("app.exe")).unwrap(), "old");
+        assert!(!backup.join("data").exists(), "备份应排除 preserve 目录");
         let _ = fs::remove_dir_all(root);
     }
 
