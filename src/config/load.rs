@@ -363,10 +363,13 @@ mod tests {
 
         let resolved = recovery_launch.resolve_context(base);
         assert_eq!(resolved.workspace, Some(PathBuf::from("C:/app")));
-        assert_eq!(resolved.args, vec!["--rollback".to_owned()]);
+        assert_eq!(resolved.args, Some(vec!["--rollback".to_owned()]));
         assert_eq!(
             resolved.env,
-            BTreeMap::from([("A".to_owned(), "1".to_owned()), ("B".to_owned(), "2".to_owned())])
+            Some(BTreeMap::from([
+                ("A".to_owned(), "1".to_owned()),
+                ("B".to_owned(), "2".to_owned()),
+            ]))
         );
 
         // 显式空 args / env 覆盖继承值而非回退
@@ -388,8 +391,8 @@ mod tests {
         )
         .unwrap();
         let resolved = cfg.recovery.launch.as_ref().unwrap().resolve_context(&cfg.launch.context);
-        assert!(resolved.args.is_empty());
-        assert!(resolved.env.is_empty());
+        assert_eq!(resolved.args, Some(Vec::new()));
+        assert_eq!(resolved.env, Some(BTreeMap::new()));
         assert_eq!(resolved.workspace, None);
 
         // 恢复启动的路径与 context 仍需满足绝对路径与解释器约束
