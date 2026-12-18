@@ -83,6 +83,7 @@ updater <command> [--json]
 | `<config.json>` | Path to the update configuration file |
 | `-h`, `--help` | Show usage, commands, and options |
 | `-v`, `--version` | Print the version, e.g. `0.4.0` |
+| `--pubkey` | Print the public key used for 'tauri cli' signature |
 | `--build-info` | Print build metadata (version, commit, build time, target platform) |
 | `--json` | Emit a single JSON object for command output; no effect on `--help` |
 | `--` | Stop parsing options; remaining arguments are treated as the configuration path |
