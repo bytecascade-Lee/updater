@@ -5,6 +5,7 @@ mod args;
 pub use args::{Command, Format, Invocation, UsageError};
 
 use crate::app_info;
+use crate::common::PUBKEY;
 use crate::common::time::ISO8601;
 use serde::Serialize;
 use serde_json::json;
@@ -53,6 +54,7 @@ fn run(command: Command, format: Format) -> Result<(), String> {
             Ok(())
         }
         Command::Version => print_version(format),
+        Command::Pubkey => print_pubkey(format),
         Command::BuildInfo => print_build_info(format),
     }
 }
@@ -63,6 +65,15 @@ fn print_version(format: Format) -> Result<(), String> {
         print_json(&json!({ "version": version }))?;
     } else {
         println!("{version}");
+    }
+    Ok(())
+}
+
+fn print_pubkey(format: Format) -> Result<(), String> {
+    if format == Format::Json {
+        print_json(&json!({ "pubkey": PUBKEY }))?;
+    } else {
+        println!("{PUBKEY}");
     }
     Ok(())
 }

@@ -14,6 +14,7 @@ use std::path::PathBuf;
 pub enum Command {
     Help,
     Version,
+    Pubkey,
     BuildInfo,
 }
 
@@ -22,7 +23,7 @@ impl Command {
     ///
     /// 新增变体时先加进 [`SPECS`]，此常量需与 `SPECS` 长度保持一致
     #[cfg(test)]
-    const COUNT: usize = 3;
+    const COUNT: usize = 4;
 
     /// 从命令行标志识别命令；不是命令返回 `None`
     fn from_flag(flag: &str) -> Option<Self> {
@@ -65,6 +66,12 @@ pub const SPECS: &[CommandSpec] = &[
         long: "--version",
         short: Some("-v"),
         summary: "显示版本号",
+    },
+    CommandSpec {
+        command: Command::Pubkey,
+        long: "--pubkey",
+        short: None,
+        summary: "显示使用 tauri-cli 签名时的公钥",
     },
     CommandSpec {
         command: Command::BuildInfo,
