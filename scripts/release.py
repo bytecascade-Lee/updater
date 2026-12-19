@@ -31,16 +31,17 @@ from common.entity.latest_manifest import Manifest, ManifestError
 from common.entity.version import Version, VersionError
 from common.enums.mode import Mode
 from common.enums.source import RELEASE_SOURCES, Source
-from common.logger import error, info
+from common.logger import error, info, warning
 from release import assets as release_assets
 from release import cnb as cnb_release
 from release import github as github_release
-from release import latest_manifest
+from release import latest_manifest, section, urls
 from release.assets import AssetManifestError
 from release.cnb import CnbReleaseError
 from release.github import GithubReleaseError
 from release.latest_manifest import LatestManifestError
 from util.sigint import graceful_sigint
+from util.time import format_to_iso_8601
 
 
 class ReleaseError(Exception):
@@ -57,11 +58,51 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def release_body_text(version: Version, assets: list[Asset]) -> str:
-    """生成发布页正文（不抽取 RELEASE_NOTES）"""
-    lines = [f"# Updater v{version}", "", "| 文件 | 平台 | 架构 |", "| --- | --- | --- |"]
+def release_notes(version: Version, *, draft: bool) -> str:
+    """读取 RELEASE_NOTES.md 中对应版本章节；草稿缺失时退化为占位提示"""
+    try:
+        return section.extract_release_notes(version)
+    except section.SectionError as e:
+        if not draft:
+            raise ReleaseError(f"读取发布说明失败: {e}") from e
+        warning(f"草稿发布未找到发布说明，使用占位提示: {e}")
+        return "> 本版本为草稿发布，发布说明待补充。"
+
+
+def release_body_text(
+    version: Version,
+    assets: list[Asset],
+    notes: str,
+    source: Source,
+    *,
+    published_at: datetime,
+    commit_hash: str,
+) -> str:
+    """生成发布页正文：本版变化 + 下载表格 + 构建信息"""
+    manifest_name = Manifest.name(source)
+    lines = [
+        f"# Updater v{version}",
+        "",
+        notes.strip(),
+        "",
+        "## 下载",
+        "",
+        "| 文件 | 平台 | 架构 |",
+        "| --- | --- | --- |",
+    ]
     for asset in assets:
-        lines.append(f"| {asset.path.name} | {asset.target.os.label} | {asset.target.arch.label} |")
+        url = urls.asset_url(source, version, asset.path.name)
+        lines.append(f"| [{asset.path.name}]({url}) | {asset.target.os.label} | {asset.target.arch.label} |")
+    lines += [
+        "",
+        f"更新清单：[{manifest_name}]({urls.asset_url(source, version, manifest_name)})",
+        "",
+        "## 构建信息",
+        "",
+        f"- 版本：`v{version}`",
+        f"- 提交：`{commit_hash[:10]}`",
+        f"- 发布时间：{format_to_iso_8601(published_at)}",
+    ]
     return "\n".join(lines) + "\n"
 
 
@@ -88,8 +129,11 @@ def release_ci(version: Version, draft: bool) -> None:
     except (gh.GhError, cnb_cli.CnbError) as err:
         raise ReleaseError(f"发布鉴权失败: {err}") from err
 
+    notes = release_notes(version, draft=draft)
     discovered = release_assets.load(ASSETS_DIR, version, Mode.CI)
     published_at = datetime.now(UTC)
+    sha = git.head_hash()
+    tag = version.to_tag()
 
     manifests = {
         source: latest_manifest.write(
@@ -102,13 +146,19 @@ def release_ci(version: Version, draft: bool) -> None:
     body_paths: dict[Source, Path] = {}
     for source in RELEASE_SOURCES:
         path = ASSETS_DIR / f"release-body-{source.value}.md"
-        _ = path.write_text(release_body_text(version, discovered), encoding="UTF-8", newline="\n")
+        body = release_body_text(
+            version,
+            discovered,
+            notes,
+            source,
+            published_at=published_at,
+            commit_hash=sha,
+        )
+        _ = path.write_text(body, encoding="UTF-8", newline="\n")
         body_paths[source] = path
     info(f"已写入清单 {[str(path) for path in manifests.values()]!r}")
 
     binaries = [asset.path for asset in discovered]
-    sha = git.head_hash()
-    tag = version.to_tag()
 
     github_release.ensure_tag(GITHUB_REPO, tag, sha)
     github_release.publish(
@@ -162,6 +212,7 @@ if __name__ == "__main__":
             AssetManifestError,
             ManifestError,
             LatestManifestError,
+            section.SectionError,
             GithubReleaseError,
             CnbReleaseError,
             gh.GhError,
