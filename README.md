@@ -239,7 +239,7 @@ just logs [选项]           # 下载 GitHub Actions 工作流日志到 release/
 just bump patch            # 按档位打发布 tag，例如 just bump patch / just bump prerelease --serial
 ```
 
-发布产物为压缩包 `updater-<version>-<os>-<arch>.zip`，包内平铺 `updater.exe`、`README.md` 与 `LICENSE`，同时生成对应的 `.sig`、`.sha256` 文件以及 `latest-*.json` 更新清单；清单顶层包含验签公钥 `pubkey`。
+发布产物为压缩包 `updater-<version>-<os>-<arch>.zip`，包内平铺 `updater.exe`、`README.md` 与 `LICENSE`，同时生成对应的 `.sig`、`.sha256` 文件以及 `latest-*.json` 更新清单；清单顶层包含验签公钥 `pubkey`。发布页正文从 `RELEASE_NOTES.md` 中提取对应版本章节，并附带产物、更新清单下载链接与构建信息；开发者视角的完整变更记录在 `CHANGELOG.md`。
 
 ## 平台支持
 
