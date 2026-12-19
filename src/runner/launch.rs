@@ -144,7 +144,7 @@ pub(crate) fn build_command(execution: &Execution, context: &ConfigContext) -> R
         .clone()
         .or_else(|| execution.path.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."));
-    let mut command = Command::new(&program);
+    let mut command = Command::new(native_program(program));
     command.args(&args);
     command.current_dir(&workspace);
     if let Some(env) = &context.env {
@@ -154,6 +154,19 @@ pub(crate) fn build_command(execution: &Execution, context: &ConfigContext) -> R
     }
     command.stdin(Stdio::null());
     Ok(command)
+}
+
+/// Windows 下子进程程序路径统一使用反斜杠：cmd.exe 作为解释器时，
+/// 正斜杠形式的 argv[0] 会触发内部路径解析错误（即使工作目录有效）。
+fn native_program(program: PathBuf) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let text = program.as_os_str().to_string_lossy();
+        if text.contains('/') {
+            return PathBuf::from(text.replace('/', "\\"));
+        }
+    }
+    program
 }
 
 /// 捕获模式下为子进程 stdout/stderr 各起一个转发线程
@@ -282,6 +295,19 @@ mod tests {
         };
         execute(&config, &Progress::new(false)).unwrap();
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn program_path_uses_native_separators() {
+        let forward = cmd_exe().to_string_lossy().replace('\\', "/");
+        let execution = Execution {
+            mode: ExecutionMode::Direct,
+            path: PathBuf::from(forward),
+            interpreter: Vec::new(),
+        };
+        let command = build_command(&execution, &Context::default()).unwrap();
+        assert_eq!(command.get_program().to_string_lossy(), cmd_exe().to_string_lossy());
     }
 
     #[test]

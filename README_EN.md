@@ -227,7 +227,7 @@ just format                                      # format script code
 just build 0.4.0 x86_64-pc-windows-msvc          # local build; artifacts go to release/Local/<full-version>/
 just release 0.4.0                               # write local release manifests
 
-just gen-code                                    # generate build-time code (build_info, etc.)
+just code                                        # generate build-time code (build_info, etc.)
 ```
 
 Script tools:
@@ -239,7 +239,7 @@ just logs [options]        # download GitHub Actions workflow logs to release/CI
 just bump patch            # create a release tag, e.g. just bump patch / just bump prerelease --serial
 ```
 
-Release artifacts are archives named `updater-<version>-<os>-<arch>.zip` containing `updater.exe`, `README.md`, and `LICENSE` at the root, together with matching `.sig` and `.sha256` files and `latest-*.json` manifests. Manifests include the verification public key `pubkey` at the top level.
+Release artifacts are archives named `updater-<version>-<os>-<arch>.zip` containing `updater.exe`, `README.md`, and `LICENSE` at the root, together with matching `.sig` and `.sha256` files and `latest-*.json` manifests. Manifests include the verification public key `pubkey` at the top level. The GitHub/CNB release body is rendered from the matching version section in `RELEASE_NOTES.md`, including artifact and manifest links plus build metadata; `CHANGELOG.md` records the developer-facing change history.
 
 ## Platform Support
 
