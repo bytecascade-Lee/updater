@@ -1,0 +1,60 @@
+{
+  "$schema": "../resources/config.schema.json",
+  "version": 4,
+  "runtime": {
+    "headless": false,
+    "log": {
+      "file": "D:/Apps/updater-portable/data/logs/updater/update.log",
+      "level": {
+        "console": "info",
+        "file": "debug"
+      }
+    }
+  },
+  "wait": {
+    "pids": [],
+    "timeout": 10000,
+    "force_kill": true,
+    "interval": 500
+  },
+  "update": {
+    "source": "D:/Apps/updater-portable/data/temp/update/staging/portable-source-0.9.0",
+    "target": "D:/Apps/updater-portable",
+    "mode": "replace",
+    "preserve": ["data"]
+  },
+  "backup": {
+    "enabled": true,
+    "location": "D:/Apps/updater-portable/data/temp/update/backup/portable-backup-0.8.6-to-0.9.0",
+    "cleanup_on_success": false
+  },
+  "launch": {
+    "execution": {
+      "mode": "direct",
+      "path": "D:/Apps/updater-portable/updater.exe"
+    },
+    "context": {
+      "workspace": "D:/Apps/updater-portable",
+      "args": [],
+      "env": {}
+    },
+    "lifecycle": {
+      "stay_alive": 0,
+      "capture": {
+        "enabled": false,
+        "format": "log",
+        "to_file": true
+      }
+    }
+  },
+  "recovery": {
+    "restore": true,
+    "launch": {
+      "execution": {
+        "mode": "direct",
+        "path": "D:/Apps/updater-portable/updater.exe"
+      }
+    },
+    "max_attempts": 2
+  }
+}

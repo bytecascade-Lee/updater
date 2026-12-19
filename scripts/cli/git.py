@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+# -*- coding: UTF-8 -*-
+
+"""
+Git 操作模块：封装常用 git 命令，返回结构化数据
+"""
+
+from collections.abc import Iterable
+from pathlib import Path
+
+from cli.tool import Timeout, Tool
+from common.constant.paths import PROJECT_BASE_DIR
+from common.logger import debug
+
+ABBREVIATED_HASH_SLICE = slice(0, 10)
+
+
+class GitError(Exception):
+    """git 命令操作失败，未找到 git 命令，或命令超时，或命令执行失败"""
+
+
+# 统一加 `--no-pager` 与 `core.quotepath=false`，并固定 `LC_ALL=C`
+# 关闭终端交互提示
+TOOL = Tool(
+    "git",
+    GitError,
+    cwd=PROJECT_BASE_DIR,
+    timeout=Timeout.NORMAL,
+    prefix=("--no-pager", "-c", "core.quotepath=false"),
+    env={"LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"},
+    hint="请安装 Git 并加入 PATH：https://git-scm.com/downloads",
+)
+
+
+def _paths(paths: Iterable[str | Path]) -> list[str]:
+    """把 Path / str 混用的路径集合归一成 str 列表"""
+    return [str(path) for path in paths]
+
+
+def is_repo() -> bool:
+    """检查描述符指定的工作目录是否在 Git 仓库中"""
+    args = ["rev-parse", "--git-dir"]
+    result = TOOL.run(args, timeout=Timeout.QUERY, allow=(128,))
+    return result.returncode == 0
+
+
+def rev_parse(ref: str) -> str:
+    """解析 ref 为完整对象哈希，不存在抛 GitError"""
+    args = ["rev-parse", "--verify", ref]
+    return TOOL.text(args)
+
+
+def try_rev_parse(ref: str) -> str | None:
+    """同 rev_parse，但 ref 不存在时返回 None"""
+    args = ["rev-parse", "--verify", "--quiet", ref]
+    result = TOOL.run(args, allow=(1,))
+    if result.returncode != 0:
+        return None
+    return str(result.stdout).strip() or None
+
+
+def head_hash() -> str:
+    """HEAD 的完整提交哈希"""
+    return rev_parse("HEAD")
+
+
+def current_branch() -> str | None:
+    """当前分支名；detached HEAD（含 tag 检出）返回 None"""
+    args = ["symbolic-ref", "--quiet", "--short", "HEAD"]
+    result = TOOL.run(args, timeout=Timeout.QUERY, allow=(1,))
+    if result.returncode != 0:
+        return None
+    return str(result.stdout).strip() or None
+
+
+def commit_count() -> int:
+    """HEAD 的祖先提交总数"""
+    args = ["rev-list", "--count", "HEAD"]
+    output = TOOL.text(args, timeout=Timeout.QUERY)
+    try:
+        return int(output)
+    except ValueError as error:
+        raise GitError(f"git rev-list --count HEAD 输出非整数: {output!r}") from error
+
+
+def commit_unix_time(ref: str = "HEAD") -> int:
+    """提交的 committer 时间；仓库无提交时 git 会以 128 退出并抛 GitError"""
+    args = ["log", "-1", "--format=%ct", ref]
+    output = TOOL.text(args, timeout=Timeout.QUERY)
+    if not output:
+        raise GitError(f"{ref} 没有 committer 时间，仓库可能尚无提交")
+    try:
+        return int(output.splitlines()[0])
+    except ValueError as error:
+        raise GitError(f"git log --format=%ct 输出非整数: {output!r}") from error
+
+
+def remote_url(name: str = "origin") -> str | None:
+    """远端 URL；该远端不存在返回 None"""
+    # git 用退出码 2 表示 no such remote
+    args = ["remote", "get-url", name]
+    result = TOOL.run(args, timeout=Timeout.QUERY, allow=(2, 128))
+    if result.returncode != 0:
+        return None
+    return str(result.stdout).strip() or None
+
+
+def set_config(key: str, value: str) -> None:
+    """写入仓库级配置"""
+    args = ["config", "--local", key, value]
+    _ = TOOL.text(args)
+
+
+def unset_config(key: str) -> None:
+    """删除仓库级配置；该键本来就不存在时也算成功（`git config --unset` 以 5 退出）"""
+    args = ["config", "--local", "--unset", key]
+    _ = TOOL.run(args, allow=(5,))
+
+
+def get_config(key: str) -> str | None:
+    """读取仓库级配置，未设置返回 None"""
+    args = ["config", "--local", "--get", key]
+    result = TOOL.run(args, timeout=Timeout.QUERY, allow=(1,))
+    if result.returncode != 0:
+        return None
+    return str(result.stdout).strip() or None
+
+
+def tags(pattern: str = "*") -> list[str]:
+    """列出匹配 pattern 的 tag 名；`*` 由 git 解析，不经过 shell"""
+    args = ["tag", "--list", pattern]
+    output = TOOL.text(args)
+    return [line for line in output.splitlines() if line]
+
+
+def create_tag(tag: str, message: str) -> None:
+    """在 HEAD 上创建附注 tag（`-a -m`）"""
+    args = ["tag", "-a", tag, "-m", message]
+    _ = TOOL.text(args)
+
+
+def rename_remote(old: str, new: str) -> None:
+    """重命名远端；git 会一并改写 `branch.<name>.remote` 与远程跟踪引用"""
+    args = ["remote", "rename", old, new]
+    _ = TOOL.text(args)
+
+
+def add_remote(name: str, url: str) -> None:
+    """新增远端；不 fetch，跟踪引用等第一次 `git fetch <name>` 才建立"""
+    args = ["remote", "add", name, url]
+    _ = TOOL.text(args)
+
+
+def remotes() -> list[str]:
+    """远端名列表；克隆来的仓库通常只有一个 `origin`"""
+    args = ["remote"]
+    output = TOOL.text(args, timeout=Timeout.QUERY)
+    return [line for line in output.splitlines() if line]
+
+
+def tracked_changes() -> str:
+    """已跟踪文件的改动（porcelain，忽略未跟踪文件）；空串表示工作区干净"""
+    args = ["status", "--porcelain", "--untracked-files=no"]
+    return TOOL.text(args)
+
+
+def status_porcelain(paths: Iterable[str | Path]) -> str:
+    """执行 git status --porcelain -- <paths>；空串表示这些路径相对 HEAD 无改动"""
+    args = ["status", "--porcelain", "--", *_paths(paths)]
+    return TOOL.text(args)
+
+
+def diff_names(paths: Iterable[str | Path], *, against: str = "HEAD") -> list[str]:
+    """相对 against 有改动的路径清单，空列表表示无差异"""
+    args = ["diff", "--name-only", "--exit-code", against, "--", *_paths(paths)]
+    result = TOOL.run(args, allow=(0, 1))
+    return [line for line in str(result.stdout).strip().splitlines() if line.strip()]
+
+
+def untracked_names(paths: Iterable[str | Path]) -> list[str]:
+    """未纳入版本控制的文件清单，空列表表示没有"""
+    args = ["ls-files", "--others", "--exclude-standard", "--", *_paths(paths)]
+    output = TOOL.text(args)
+    return [line for line in output.splitlines() if line.strip()]
+
+
+def checkout_paths(paths: Iterable[str | Path]) -> None:
+    """丢弃工作区给定路径的改动"""
+    args = ["checkout", "--", *_paths(paths)]
+    _ = TOOL.text(args)
+
+
+def show_blob(ref: str, path: str) -> bytes | None:
+    """取 `<ref>:<path>` 的 blob 原始内容，该路径在 ref 下不存在时返回 None"""
+    try:
+        args = ["show", f"{ref}:{path}"]
+        return TOOL.bytes(args)
+    except GitError as error:
+        debug(f"{ref}:{path} 读取失败，按「不存在」处理: {error}")
+        return None
+
+
+def latest_tag() -> str | None:
+    """按创建时间取最新标签；仓库没有标签时返回 None"""
+    args = ["tag", "--sort=-creatordate"]
+    output = TOOL.text(args)
+    return output.splitlines()[0] if output else None
+
+
+def log_commits(range_spec: str) -> str:
+    """`git log <range_spec> --pretty=format:%H%x00%s%x00%b%x01 --reverse`"""
+    args = [
+        "log",
+        range_spec,
+        "--pretty=format:%H%x00%s%x00%b%x01",
+        "--reverse",
+    ]
+    return TOOL.text(args)
+
+
+def log_mainline_merges(range_spec: str) -> list[str]:
+    """`git log <range_spec> --merges --first-parent --pretty=format:%H --reverse`"""
+    args = [
+        "log",
+        range_spec,
+        "--merges",
+        "--first-parent",
+        "--pretty=format:%H",
+        "--reverse",
+    ]
+    output = TOOL.text(args)
+    return output.split() if output else []
+
+
+def rev_list(range_spec: str) -> list[str]:
+    """`git rev-list <range_spec>`，返回每行一个 commit hash"""
+    output = TOOL.text(["rev-list", range_spec])
+    return output.split() if output else []

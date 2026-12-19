@@ -23,3 +23,19 @@ desktop.ini
 **/*.log
 **/*.tmp
 **/*.temp
+
+### Node / pnpm ###
+/node_modules/
+/.pnpm-store/
+
+### Develop Data ###
+/data/
+
+### Build Output / Release ###
+/assets/
+/release/
+
+### Generated files ###
+/resources/gen/
+/docs/changes/
+/docs/diff/
